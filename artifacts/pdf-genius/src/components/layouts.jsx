@@ -88,6 +88,7 @@ function Navbar() {
   const links = [
     { to: '/tools', label: 'Tools' },
     { to: '/domain-monitor', label: 'Domain monitor' },
+    { to: '/domains/failover', label: 'Domain failover' },
     { to: '/pricing', label: 'Pricing' },
     { to: '/faq', label: 'FAQ' },
   ];
@@ -176,6 +177,7 @@ function Footer() {
               ))}
               <li><Link to="/ai/chat">Chat with PDF</Link></li>
               <li><Link to="/domain-monitor">Domain monitor</Link></li>
+              <li><Link to="/domains/failover">Domain failover</Link></li>
             </ul>
           </div>
           <div>
@@ -360,6 +362,7 @@ export function AdminLayout() {
               <SideLink to="/admin/payments" icon={Receipt}>Payments</SideLink>
               <SideLink to="/admin/activity" icon={Activity}>Activity</SideLink>
               <SideLink to="/admin/domains" icon={Globe}>Domains</SideLink>
+              <SideLink to="/domains/failover" icon={ShieldCheck}>Domain failover</SideLink>
               <SideLink to="/admin/settings" icon={Settings}>Settings</SideLink>
             </div>
             <div className="sidebar-section">
