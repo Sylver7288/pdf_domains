@@ -45,6 +45,21 @@ on rejected checks. Requests run immediately against local fixtures; there is
 no minute-long wait, production network traffic, or change to the existing
 limiter bypass.
 
+`rotations-rate-limit-expiry.test.js` uses the same independent helper in its
+own process. It freezes only `Date` with Node's mock clock, leaving HTTP and
+timeout timers real. Exhausted quotas remain blocked halfway through the
+window and one millisecond before expiry, with exact remaining/reset and
+retry headers. At/after expiry, a full new quota is available: manual checks
+perform outbound fixture work and persist fresh health/history, while public
+resolution resumes round-robin selection without checking targets. No limiter
+store is reset, window is shortened, or real minute-long sleep is needed.
+
+Run just the expiry tests:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-rate-limit-expiry.test.js
+```
+
 `rotations-proxy-rate-limits.test.js` uses a separate temporary database and real
 local HTTP proxy sockets, with clients bound to different loopback addresses.
 It leaves `TRUST_PROXY` unset to verify the current default of one trusted hop,
