@@ -60,6 +60,21 @@ Run just the expiry tests:
 pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-rate-limit-expiry.test.js
 ```
 
+`rotations-rejected-rate-limits.test.js` uses the limiter-enabled helper and a
+Date-only mock clock to send anonymous, malformed-session, revoked-session,
+outdated-session, and cross-account checks against an owner's real group.
+Rejections perform no DNS/outbound work or health/history writes. The owner
+retains all 30 manual checks, with a window starting at their first legitimate
+check and renewing at its exact deadline. Cross-account attempts consume only
+the requester's quota, preserving current behavior. This suite covers rejected
+management requests, not public-link traffic.
+
+Run just the rejected-management tests:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-rejected-rate-limits.test.js
+```
+
 `rotations-mixed-rate-limits.test.js` verifies both flows on the same loopback IP
 using the independent rate-limit helper and a Date-only mock clock. Exhausting
 public resolution leaves all 30 authenticated manual checks available, with
