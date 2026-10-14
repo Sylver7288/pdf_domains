@@ -110,6 +110,23 @@ ingress that appends or overwrites the actual client address; it does not itself
 reject a direct peer's forwarded headers. Address-restricted trust is tested as
 a separate supported configuration, not asserted to be the production setting.
 
+`login-rate-limits.test.js` reuses the local socket/proxy helper with real
+limiters in an isolated process and temporary users. It tests both the exported
+`loginLimiter` in a minimal harness and the real `/api/auth/login` route.
+Ten failed attempts exhaust only that socket's 15-minute quota; another socket
+can sign into the same account and still use all ten failed attempts. Spoofed
+forwarded entries cannot restore the exhausted quota. Twelve successful sign-ins
+with one failure slot left prove `skipSuccessfulRequests` preserves that slot,
+while the next failure exhausts it. Real successes return the user and auth
+cookie; blocked correct credentials cannot sign in. No public-resolution
+requests, shortened windows, external network, or production trust edits are used.
+
+Run just the sign-in cases:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/login-rate-limits.test.js
+```
+
 Coverage includes authenticated management and ownership, Pro-only access and plan limits,
 target CRUD and invalidation, unsafe URL forms, private/reserved and mixed DNS
 answers, transport errors/timeouts, HEAD-to-GET fallback, public priority and

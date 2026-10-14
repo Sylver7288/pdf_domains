@@ -56,6 +56,11 @@ export async function startFixture(trustProxy = config.trustProxy, proxyAddress 
   } finally {
     config.trustProxy = original;
   }
+  return startProxyFixture(app, proxyAddress);
+}
+
+// Also supports a minimal middleware harness without mounting public routes.
+export async function startProxyFixture(app, proxyAddress = '127.0.0.1') {
   const apiPort = await listen(http.createServer(app));
   const proxyPort = await listen(http.createServer((req, res) => {
     // Model a single ingress hop that APPENDS the actual socket peer.
@@ -80,10 +85,22 @@ export async function startFixture(trustProxy = config.trustProxy, proxyAddress 
 }
 
 export function resolveLink(port, clientAddress, slug, headers = {}) {
+  return requestLocal(port, clientAddress, `/api/r/${slug}`, { headers });
+}
+
+export function requestLocal(port, clientAddress, requestPath, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request({
       hostname: '127.0.0.1', port, localAddress: clientAddress,
-      path: `/api/r/${slug}`, headers,
+      path: requestPath, method,
+      headers: {
+        ...(payload === undefined ? {} : {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        }),
+        ...headers,
+      },
     }, (res) => {
       let body = '';
       res.setEncoding('utf8');
@@ -99,7 +116,7 @@ export function resolveLink(port, clientAddress, slug, headers = {}) {
     });
     req.setTimeout(5000, () => req.destroy(new Error('Local fixture request timed out')));
     req.on('error', reject);
-    req.end();
+    req.end(payload);
   });
 }
 
