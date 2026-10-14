@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: rotations
+    description: Account-owned domain failover groups
 paths:
   /healthz:
     get:
@@ -24,7 +26,229 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /rotation-groups/summary:
+    get:
+      operationId: getRotationSummary
+      tags: [rotations]
+      summary: Get failover health and recent activity for the current account
+      responses:
+        "200":
+          description: Account failover summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationSummary"
+  /rotation-groups:
+    get:
+      operationId: listRotationGroups
+      tags: [rotations]
+      summary: List the current account's failover groups
+      responses:
+        "200":
+          description: Failover groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RotationGroup"
+    post:
+      operationId: createRotationGroup
+      tags: [rotations]
+      summary: Create a failover group with at least two targets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotationGroupInput"
+      responses:
+        "201":
+          description: Created failover group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationDetail"
+        "400":
+          description: Invalid group or target URLs
+  /rotation-groups/{groupId}:
+    get:
+      operationId: getRotationGroup
+      tags: [rotations]
+      summary: Get a failover group and recent checks
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Failover group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationDetail"
+        "404":
+          description: Group not found
+    patch:
+      operationId: updateRotationGroup
+      tags: [rotations]
+      summary: Update a failover group
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotationGroupUpdate"
+      responses:
+        "200":
+          description: Updated group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationDetail"
+        "404":
+          description: Group not found
+    delete:
+      operationId: deleteRotationGroup
+      tags: [rotations]
+      summary: Delete a failover group and its check history
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "204":
+          description: Group deleted
+        "404":
+          description: Group not found
+  /rotation-groups/{groupId}/targets:
+    post:
+      operationId: addRotationTarget
+      tags: [rotations]
+      summary: Add a target to a failover group
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotationTargetInput"
+      responses:
+        "201":
+          description: Added target
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationDetail"
+        "404":
+          description: Group not found
+  /rotation-groups/{groupId}/targets/{targetId}:
+    patch:
+      operationId: updateRotationTarget
+      tags: [rotations]
+      summary: Update a failover target
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/TargetId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotationTargetUpdate"
+      responses:
+        "200":
+          description: Updated targets and group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationDetail"
+        "404":
+          description: Target not found
+    delete:
+      operationId: deleteRotationTarget
+      tags: [rotations]
+      summary: Delete a target from a failover group
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/TargetId"
+      responses:
+        "204":
+          description: Target deleted
+        "404":
+          description: Target not found
+  /rotation-groups/{groupId}/check:
+    post:
+      operationId: checkRotationGroup
+      tags: [rotations]
+      summary: Check target health and update the failover selection
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Target health results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationCheckResult"
+        "404":
+          description: Group not found
+  /rotation-groups/{groupId}/checks:
+    get:
+      operationId: listRotationChecks
+      tags: [rotations]
+      summary: List recent health checks for a group
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Recent health checks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RotationCheck"
+        "404":
+          description: Group not found
+  /r/{slug}:
+    get:
+      operationId: resolveRotationLink
+      tags: [rotations]
+      summary: Resolve a public failover link to an enabled healthy target
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 48
+            pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      responses:
+        "200":
+          description: Safe destination selected for this visitor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationResolution"
+        "404":
+          description: No active group or healthy target exists
 components:
+  parameters:
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    TargetId:
+      name: targetId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
   schemas:
     HealthStatus:
       type: object
@@ -33,4 +257,247 @@ components:
           type: string
       required:
         - status
+    RotationHealth:
+      type: string
+      enum: [unknown, healthy, unhealthy]
+    RotationStrategy:
+      type: string
+      enum: [round_robin, priority]
+    RotationGroup:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        slug:
+          type: string
+        strategy:
+          $ref: "#/components/schemas/RotationStrategy"
+        enabled:
+          type: boolean
+        targetCount:
+          type: integer
+        healthyTargetCount:
+          type: integer
+        activeTargetId:
+          type: ["integer", "null"]
+        lastCheckedAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - slug
+        - strategy
+        - enabled
+        - targetCount
+        - healthyTargetCount
+        - activeTargetId
+        - lastCheckedAt
+        - createdAt
+        - updatedAt
+    RotationTarget:
+      type: object
+      properties:
+        id:
+          type: integer
+        url:
+          type: string
+          format: uri
+        label:
+          type: string
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        health:
+          $ref: "#/components/schemas/RotationHealth"
+        httpStatus:
+          type: ["integer", "null"]
+        responseTimeMs:
+          type: ["integer", "null"]
+        lastCheckedAt:
+          type: ["string", "null"]
+          format: date-time
+        lastError:
+          type: ["string", "null"]
+      required:
+        - id
+        - url
+        - label
+        - priority
+        - enabled
+        - health
+        - httpStatus
+        - responseTimeMs
+        - lastCheckedAt
+        - lastError
+    RotationCheck:
+      type: object
+      properties:
+        id:
+          type: integer
+        targetId:
+          type: integer
+        targetUrl:
+          type: string
+          format: uri
+        health:
+          $ref: "#/components/schemas/RotationHealth"
+        httpStatus:
+          type: ["integer", "null"]
+        responseTimeMs:
+          type: ["integer", "null"]
+        checkedAt:
+          type: string
+          format: date-time
+        error:
+          type: ["string", "null"]
+      required:
+        - id
+        - targetId
+        - targetUrl
+        - health
+        - httpStatus
+        - responseTimeMs
+        - checkedAt
+        - error
+    RotationDetail:
+      type: object
+      properties:
+        group:
+          $ref: "#/components/schemas/RotationGroup"
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/RotationTarget"
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/RotationCheck"
+      required: [group, targets, checks]
+    RotationSummary:
+      type: object
+      properties:
+        groupCount:
+          type: integer
+        enabledGroupCount:
+          type: integer
+        healthyTargetCount:
+          type: integer
+        unhealthyTargetCount:
+          type: integer
+        checksToday:
+          type: integer
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/RotationGroup"
+        recentChecks:
+          type: array
+          items:
+            $ref: "#/components/schemas/RotationCheck"
+      required:
+        - groupCount
+        - enabledGroupCount
+        - healthyTargetCount
+        - unhealthyTargetCount
+        - checksToday
+        - groups
+        - recentChecks
+    RotationTargetInput:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        label:
+          type: string
+          maxLength: 100
+        priority:
+          type: integer
+          minimum: 1
+          maximum: 100
+        enabled:
+          type: boolean
+      required: [url, label, priority]
+    RotationTargetUpdate:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        label:
+          type: string
+          maxLength: 100
+        priority:
+          type: integer
+          minimum: 1
+          maximum: 100
+        enabled:
+          type: boolean
+    RotationGroupInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        slug:
+          type: string
+          minLength: 3
+          maxLength: 48
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        strategy:
+          $ref: "#/components/schemas/RotationStrategy"
+        targets:
+          type: array
+          minItems: 2
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/RotationTargetInput"
+      required: [name, slug, strategy, targets]
+    RotationGroupUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        strategy:
+          $ref: "#/components/schemas/RotationStrategy"
+        enabled:
+          type: boolean
+    RotationCheckResult:
+      type: object
+      properties:
+        checkedCount:
+          type: integer
+        healthyCount:
+          type: integer
+        activeTargetId:
+          type: ["integer", "null"]
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/RotationTarget"
+      required: [checkedCount, healthyCount, activeTargetId, targets]
+    RotationResolution:
+      type: object
+      properties:
+        groupName:
+          type: string
+        destinationUrl:
+          type: string
+          format: uri
+      required: [groupName, destinationUrl]
 

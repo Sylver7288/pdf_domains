@@ -1,0 +1,1 @@
+- [Domain failover scope](domain-failover-scope.md) — preserve the expiry monitor and current auth/storage; no storage migration was approved.

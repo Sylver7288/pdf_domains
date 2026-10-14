@@ -1,0 +1,330 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Activity, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Clock3,
+  Copy, ExternalLink, Globe2, Link2, LoaderCircle, Plus, RefreshCw, ShieldCheck,
+  SlidersHorizontal, Trash2, X,
+} from 'lucide-react';
+import {
+  getGetRotationGroupQueryKey, getGetRotationSummaryQueryKey, getListRotationChecksQueryKey,
+  getListRotationGroupsQueryKey, getResolveRotationLinkQueryKey, useAddRotationTarget,
+  useCheckRotationGroup, useCreateRotationGroup, useDeleteRotationGroup,
+  useDeleteRotationTarget, useGetRotationGroup, useGetRotationSummary, useHealthCheck,
+  useListRotationChecks, useListRotationGroups, useResolveRotationLink,
+  useUpdateRotationGroup, useUpdateRotationTarget,
+} from '@workspace/api-client-react';
+import { useTitle } from '../../components/layouts.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useToast } from '../../context/AppContext.jsx';
+import { Alert, ConfirmDialog, Empty, Field, PageHead, PageLoader } from '../../components/ui.jsx';
+import './domain-failover.css';
+
+const dateTime = (value) => value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Not checked yet';
+const ago = (value) => {
+  if (!value) return 'Never checked';
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+};
+const errorMessage = (error, fallback) => error?.message || fallback;
+
+function HealthPill({ health, enabled = true }) {
+  const text = !enabled ? 'Paused' : health || 'unknown';
+  return <span className={`failover-health health-${!enabled ? 'paused' : text}`}><i />{text === 'unknown' ? 'Not checked' : text}</span>;
+}
+
+function Metric({ label, value, note, tone = '' }) {
+  return <div className={`failover-metric ${tone}`}><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</div>;
+}
+
+function GroupForm({ onClose }) {
+  const { user, limits } = useAuth();
+  const toast = useToast();
+  const client = useQueryClient();
+  const create = useCreateRotationGroup();
+  const maxTargets = user?.role === 'admin' ? 20 : (limits?.maxFailoverTargets ?? 2);
+  const [name, setName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [strategy, setStrategy] = useState('priority');
+  const [targets, setTargets] = useState([{ url: '', label: 'Primary', priority: 1 }, { url: '', label: 'Backup', priority: 2 }]);
+  const [formError, setFormError] = useState('');
+  const updateTarget = (index, key, value) => setTargets((old) => old.map((target, i) => i === index ? { ...target, [key]: value } : target));
+  const autoSlug = (value) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+  const submit = (event) => {
+    event.preventDefault();
+    setFormError('');
+    if (targets.some((target) => !/^https?:\/\//i.test(target.url.trim()))) {
+      setFormError('Each destination must start with http:// or https://.');
+      return;
+    }
+    create.mutate({ data: { name: name.trim(), slug: slug.trim(), strategy, targets: targets.map((t, i) => ({ ...t, url: t.url.trim(), priority: i + 1 })) } }, {
+      onSuccess: async (result) => {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }),
+          client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() }),
+        ]);
+        toast.success(`Failover group “${result.group.name}” created.`);
+        onClose();
+      },
+      onError: (error) => setFormError(errorMessage(error, 'Could not create this group. Please try again.')),
+    });
+  };
+  return (
+    <div className="failover-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !create.isPending) onClose(); }}>
+      <section className="failover-modal" role="dialog" aria-modal="true" aria-labelledby="new-group-title">
+        <div className="failover-modal-head"><div><span className="failover-kicker">New route</span><h2 id="new-group-title">Create failover group</h2></div><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close form"><X size={19} /></button></div>
+        <p className="muted small">Create a shareable route with at least two destinations. We’ll check their availability before sending visitors.</p>
+        <form className="failover-form" onSubmit={submit}>
+          <Field label="Group name" htmlFor="rotation-name"><input id="rotation-name" className="input" required maxLength={100} value={name} onChange={(e) => { setName(e.target.value); setSlug(autoSlug(e.target.value)); }} placeholder="Customer portal" /></Field>
+          <Field label="Public link slug" htmlFor="rotation-slug" help="Lowercase letters, numbers, and hyphens."><div className="failover-slug-field"><span>{window.location.host}/r/</span><input id="rotation-slug" value={slug} onChange={(e) => setSlug(autoSlug(e.target.value))} required minLength={3} maxLength={48} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></div></Field>
+          <div className="field"><span className="label">Routing strategy</span><div className="failover-strategies">
+            <button type="button" className={strategy === 'priority' ? 'strategy-option chosen' : 'strategy-option'} aria-pressed={strategy === 'priority'} onClick={() => setStrategy('priority')}><strong>Priority</strong><small>Use destinations in the order listed.</small></button>
+            <button type="button" className={strategy === 'round_robin' ? 'strategy-option chosen' : 'strategy-option'} aria-pressed={strategy === 'round_robin'} onClick={() => setStrategy('round_robin')}><strong>Round robin</strong><small>Rotate traffic across healthy destinations.</small></button>
+          </div></div>
+          <div className="failover-target-form-head"><strong>Destinations</strong><span>Minimum 2 · Maximum {maxTargets}</span></div>
+          {targets.map((target, index) => <div className="failover-target-input" key={index}>
+            <div className="target-index">{String(index + 1).padStart(2, '0')}</div>
+            <div className="target-inputs"><input className="input" aria-label={`Destination ${index + 1} URL`} type="url" required placeholder="https://app.example.com" value={target.url} onChange={(e) => updateTarget(index, 'url', e.target.value)} /><input className="input" aria-label={`Destination ${index + 1} label`} maxLength={100} required value={target.label} onChange={(e) => updateTarget(index, 'label', e.target.value)} placeholder="Primary" /></div>
+            {targets.length > 2 && <button type="button" className="btn btn-ghost btn-icon" aria-label={`Remove destination ${index + 1}`} onClick={() => setTargets((old) => old.filter((_, i) => i !== index))}><X size={16} /></button>}
+          </div>)}
+          {targets.length < maxTargets && <button type="button" className="btn btn-secondary btn-sm failover-add-destination" onClick={() => setTargets((old) => [...old, { url: '', label: `Destination ${old.length + 1}`, priority: old.length + 1 }])}><Plus size={15} /> Add destination</button>}
+          {formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}
+          <div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={create.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={create.isPending}>{create.isPending && <span className="spinner" />} Create group</button></div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+export function FailoverOverview() {
+  const { user, limits } = useAuth();
+  useTitle('Domain failover');
+  const toast = useToast();
+  const [showCreate, setShowCreate] = useState(false);
+  const summaryQuery = useGetRotationSummary();
+  const groupsQuery = useListRotationGroups();
+  const healthQuery = useHealthCheck();
+  const summary = summaryQuery.data;
+  const groups = groupsQuery.data || summary?.groups || [];
+  const maxGroups = user?.role === 'admin' ? -1 : (limits?.maxFailoverGroups ?? 1);
+  const groupLimitReached = Boolean(summary && maxGroups !== -1 && summary.groupCount >= maxGroups);
+  const loading = summaryQuery.isLoading || groupsQuery.isLoading;
+  const error = summaryQuery.error || groupsQuery.error;
+  const deleteGroup = useDeleteRotationGroup();
+  const client = useQueryClient();
+  const [deleting, setDeleting] = useState(null);
+  const remove = () => {
+    if (!deleting) return;
+    deleteGroup.mutate({ groupId: deleting.id }, {
+      onSuccess: async () => {
+        await Promise.all([client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() })]);
+        toast.success(`“${deleting.name}” and its check history were removed.`);
+        setDeleting(null);
+      },
+      onError: (err) => toast.error(errorMessage(err, 'Could not remove the group.')),
+    });
+  };
+  if (loading) return <div className="page"><div className="failover-skeleton"><div /><div /><div /></div></div>;
+  return <div className="page failover-page">
+    <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><span>Failover</span></div>
+    <PageHead title="Domain failover" subtitle="Keep important links reachable. Route visitors to a healthy destination when another one is unavailable." actions={<button type="button" className="btn btn-primary" disabled={groupLimitReached} title={groupLimitReached ? `Your plan allows up to ${maxGroups} failover group${maxGroups === 1 ? '' : 's'}.` : undefined} onClick={() => setShowCreate(true)}><Plus size={17} /> Create failover group</button>} />
+    <div className="failover-healthline"><span className={`health-indicator ${healthQuery.isError ? 'is-down' : healthQuery.data ? 'is-up' : ''}`} /><span>{healthQuery.isLoading ? 'Checking service status…' : healthQuery.isError ? 'Service status unavailable' : 'Failover service operational'}</span><span className="healthline-divider" />Independent of domain expiry monitoring</div>
+    {error && <Alert kind="danger" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => { summaryQuery.refetch(); groupsQuery.refetch(); }}>Try again</button>}>{errorMessage(error, 'Failover data could not be loaded.')}</Alert>}
+    {groupLimitReached && <p className="muted small">Your plan allows up to {maxGroups} failover group{maxGroups === 1 ? '' : 's'}. Delete an existing group or upgrade your plan to add another.</p>}
+    {!error && summary && <div className="failover-metrics" aria-label="Failover summary">
+      <Metric label="Groups" value={summary.groupCount} note={`${summary.enabledGroupCount} enabled`} />
+      <Metric label="Healthy destinations" value={summary.healthyTargetCount} note="Across your groups" tone="metric-good" />
+      <Metric label="Unhealthy destinations" value={summary.unhealthyTargetCount} note="Review destinations" tone={summary.unhealthyTargetCount ? 'metric-warn' : ''} />
+      <Metric label="Checks today" value={summary.checksToday} note="Availability checks" />
+    </div>}
+    <section className="card failover-section">
+      <div className="card-head failover-section-head"><div><span className="failover-kicker">Your routes</span><h2>Failover groups <span className="faint">({groups.length})</span></h2></div><span className="failover-section-aside"><ShieldCheck size={16} /> Account-owned</span></div>
+      {groupsQuery.isError && !summary ? <div className="failover-inline-error">Groups couldn’t be loaded. <button type="button" onClick={() => groupsQuery.refetch()}>Retry</button></div> : groups.length === 0 ? <Empty icon={Globe2} title="No failover groups yet" action={<button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}><Plus size={15} /> Create your first group</button>}>A failover group gives you one public link and multiple destinations. If a destination becomes unhealthy, visitors can be routed to another.</Empty> : <div className="failover-groups">
+        {groups.map((group, index) => <article className="failover-group-row" key={group.id} data-testid={`card-failover-group-${group.id}`}>
+          <div className="group-ordinal">{String(index + 1).padStart(2, '0')}</div>
+          <div className="group-overview"><div className="group-title-line"><Link className="group-title" to={`/domains/failover/${group.id}`}>{group.name}<ChevronRight size={16} /></Link><HealthPill enabled={group.enabled} health={group.healthyTargetCount === group.targetCount && group.targetCount ? 'healthy' : group.healthyTargetCount ? 'unknown' : 'unhealthy'} /></div><div className="group-meta"><span><Link2 size={13} /> /r/{group.slug}</span><span><SlidersHorizontal size={13} /> {group.strategy === 'priority' ? 'Priority' : 'Round robin'}</span><span><Activity size={13} /> {group.healthyTargetCount}/{group.targetCount} healthy</span></div></div>
+          <div className="group-last-check"><span>Last checked</span><strong>{ago(group.lastCheckedAt)}</strong></div>
+          <div className="group-row-actions"><Link to={`/domains/failover/${group.id}`} className="btn btn-secondary btn-sm">Manage</Link><button type="button" className="btn btn-ghost btn-icon" title={`Delete ${group.name}`} aria-label={`Delete ${group.name}`} onClick={() => setDeleting(group)}><Trash2 size={16} /></button></div>
+        </article>)}
+      </div>}
+    </section>
+    <section className="failover-lower-grid">
+      <div className="card failover-info-card"><div className="failover-info-icon"><Link2 size={19} /></div><div><span className="failover-kicker">Public links</span><h3>One link, healthy destinations</h3><p>Share <code>/r/your-slug</code>. The link resolves to an enabled, healthy destination in this group.</p></div></div>
+      <div className="card failover-info-card"><div className="failover-info-icon info-muted"><Clock3 size={19} /></div><div><span className="failover-kicker">Separate monitoring</span><h3>Expiry tracking stays as-is</h3><p>Failover targets and availability checks are separate from your domain registrations and renewal reminders.</p><Link to="/domains" className="small">Go to domain expiry monitor <ArrowLeft size={13} className="arrow-forward" /></Link></div></div>
+    </section>
+    {showCreate && <GroupForm onClose={() => setShowCreate(false)} />}
+    <ConfirmDialog open={Boolean(deleting)} title={`Delete ${deleting?.name || 'group'}?`} confirmLabel={deleteGroup.isPending ? 'Deleting…' : 'Delete group'} danger onConfirm={remove} onCancel={() => !deleteGroup.isPending && setDeleting(null)}>This removes the failover group, all its destinations, and its check history. Existing public links will stop resolving.</ConfirmDialog>
+  </div>;
+}
+
+function TargetEditor({ groupId, target, onClose }) {
+  const toast = useToast();
+  const client = useQueryClient();
+  const update = useUpdateRotationTarget();
+  const [label, setLabel] = useState(target?.label || '');
+  const [url, setUrl] = useState(target?.url || '');
+  const [priority, setPriority] = useState(target?.priority || 1);
+  const [formError, setFormError] = useState('');
+  const save = (e) => {
+    e.preventDefault();
+    setFormError('');
+    if (!/^https?:\/\//i.test(url)) return setFormError('Use a destination beginning with http:// or https://.');
+    update.mutate({ groupId, targetId: target.id, data: { label: label.trim(), url: url.trim(), priority: Number(priority) } }, {
+      onSuccess: async () => {
+        await Promise.all([client.invalidateQueries({ queryKey: getGetRotationGroupQueryKey(groupId) }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() }), client.invalidateQueries({ queryKey: getListRotationChecksQueryKey(groupId) })]);
+        toast.success('Destination updated.');
+        onClose();
+      },
+      onError: (err) => setFormError(errorMessage(err, 'Could not update destination.')),
+    });
+  };
+  return <div className="failover-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !update.isPending) onClose(); }}><section className="failover-modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="target-edit-title">
+    <div className="failover-modal-head"><div><span className="failover-kicker">Destination</span><h2 id="target-edit-title">Edit destination</h2></div><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={19} /></button></div>
+    <form className="failover-form" onSubmit={save}><Field label="Destination URL" htmlFor="target-edit-url"><input id="target-edit-url" className="input" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} /></Field><Field label="Label" htmlFor="target-edit-label"><input id="target-edit-label" className="input" required maxLength={100} value={label} onChange={(e) => setLabel(e.target.value)} /></Field><Field label="Priority" htmlFor="target-edit-priority" help="Lower numbers are preferred first in priority strategy."><input id="target-edit-priority" className="input" type="number" min="1" max="100" value={priority} onChange={(e) => setPriority(e.target.value)} /></Field>{formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}<div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={update.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={update.isPending}>{update.isPending && <span className="spinner" />} Save destination</button></div></form>
+  </section></div>;
+}
+
+function GroupSettings({ group, onClose }) {
+  const toast = useToast();
+  const client = useQueryClient();
+  const update = useUpdateRotationGroup();
+  const [name, setName] = useState(group.name);
+  const [strategy, setStrategy] = useState(group.strategy);
+  const [formError, setFormError] = useState('');
+  const submit = (e) => {
+    e.preventDefault();
+    update.mutate({ groupId: group.id, data: { name: name.trim(), strategy } }, {
+      onSuccess: async () => {
+        await Promise.all([client.invalidateQueries({ queryKey: getGetRotationGroupQueryKey(group.id) }), client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() })]);
+        toast.success('Group settings saved.');
+        onClose();
+      },
+      onError: (err) => setFormError(errorMessage(err, 'Could not save settings.')),
+    });
+  };
+  return <div className="failover-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !update.isPending) onClose(); }}><section className="failover-modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="group-settings-title">
+    <div className="failover-modal-head"><div><span className="failover-kicker">Configuration</span><h2 id="group-settings-title">Group settings</h2></div><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={19} /></button></div>
+    <form className="failover-form" onSubmit={submit}><Field label="Group name" htmlFor="group-settings-name"><input id="group-settings-name" className="input" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field><div className="field"><span className="label">Routing strategy</span><select className="select" value={strategy} onChange={(e) => setStrategy(e.target.value)}><option value="priority">Priority — prefer destinations in order</option><option value="round_robin">Round robin — rotate healthy destinations</option></select></div><p className="failover-readonly-slug"><Link2 size={14} /> Public slug can’t be changed: <code>{group.slug}</code></p>{formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}<div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={update.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={update.isPending}>{update.isPending && <span className="spinner" />} Save changes</button></div></form>
+  </section></div>;
+}
+
+export function FailoverGroupDetail() {
+  const { user, limits } = useAuth();
+  const { groupId: rawId } = useParams();
+  const groupId = Number(rawId);
+  const validId = Number.isInteger(groupId) && groupId > 0;
+  const toast = useToast();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const detailQuery = useGetRotationGroup(groupId, { query: { enabled: validId, queryKey: getGetRotationGroupQueryKey(groupId) } });
+  const checksQuery = useListRotationChecks(groupId, { query: { enabled: validId, queryKey: getListRotationChecksQueryKey(groupId) } });
+  const check = useCheckRotationGroup();
+  const updateGroup = useUpdateRotationGroup();
+  const addTarget = useAddRotationTarget();
+  const updateTargetStatus = useUpdateRotationTarget();
+  const deleteTarget = useDeleteRotationTarget();
+  const deleteGroup = useDeleteRotationGroup();
+  const [addOpen, setAddOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deletingTarget, setDeletingTarget] = useState(null);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
+  const [targetFormError, setTargetFormError] = useState('');
+  const [newTarget, setNewTarget] = useState({ url: '', label: '', priority: '1' });
+  const detail = detailQuery.data;
+  const group = detail?.group;
+  const maxTargets = user?.role === 'admin' ? 20 : (limits?.maxFailoverTargets ?? 2);
+  const checkIntervalMinutes = user?.role === 'admin' ? 5 : (limits?.failoverCheckIntervalMinutes ?? 15);
+  useTitle(group ? `${group.name} failover` : 'Failover group');
+  const targets = useMemo(() => [...(detail?.targets || [])].sort((a, b) => a.priority - b.priority), [detail?.targets]);
+  const latestChecks = checksQuery.data || detail?.checks || [];
+  const activeTarget = targets.find((target) => target.id === group?.activeTargetId);
+  const invalidateDetail = async () => Promise.all([
+    client.invalidateQueries({ queryKey: getGetRotationGroupQueryKey(groupId) }),
+    client.invalidateQueries({ queryKey: getListRotationChecksQueryKey(groupId) }),
+    client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }),
+    client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() }),
+  ]);
+  const toggleGroup = () => updateGroup.mutate({ groupId, data: { enabled: !group.enabled } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`Group ${group.enabled ? 'paused' : 'enabled'}.`); }, onError: (err) => toast.error(errorMessage(err, 'Could not update group.')) });
+  const runCheck = () => check.mutate({ groupId }, { onSuccess: async (result) => { await invalidateDetail(); toast.success(`Checked ${result.checkedCount} destination${result.checkedCount === 1 ? '' : 's'}; ${result.healthyCount} healthy.`); }, onError: (err) => toast.error(errorMessage(err, 'Health check failed.')) });
+  const add = (e) => {
+    e.preventDefault();
+    setTargetFormError('');
+    if (!/^https?:\/\//i.test(newTarget.url.trim())) return setTargetFormError('Use a destination beginning with http:// or https://.');
+    addTarget.mutate({ groupId, data: { url: newTarget.url.trim(), label: newTarget.label.trim(), priority: Number(newTarget.priority), enabled: true } }, {
+      onSuccess: async () => { await invalidateDetail(); toast.success('Destination added.'); setAddOpen(false); setNewTarget({ url: '', label: '', priority: String(targets.length + 2) }); },
+      onError: (err) => setTargetFormError(errorMessage(err, 'Could not add destination.')),
+    });
+  };
+  const toggleTarget = (target) => updateTargetStatus.mutate({ groupId, targetId: target.id, data: { enabled: !target.enabled } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`${target.label} ${target.enabled ? 'paused' : 'enabled'}.`); }, onError: (err) => toast.error(errorMessage(err, 'Could not update destination.')) });
+  const moveTarget = (target, index, direction) => {
+    const targetAt = targets[index + direction];
+    if (!targetAt) return;
+    updateTargetStatus.mutate({ groupId, targetId: target.id, data: { priority: targetAt.priority } }, { onSuccess: invalidateDetail, onError: (err) => toast.error(errorMessage(err, 'Could not reorder destinations.')) });
+    updateTargetStatus.mutate({ groupId, targetId: targetAt.id, data: { priority: target.priority } }, { onSuccess: invalidateDetail, onError: (err) => toast.error(errorMessage(err, 'Could not reorder destinations.')) });
+  };
+  const removeTarget = () => deletingTarget && deleteTarget.mutate({ groupId, targetId: deletingTarget.id }, { onSuccess: async () => { await invalidateDetail(); toast.success('Destination removed.'); setDeletingTarget(null); }, onError: (err) => toast.error(errorMessage(err, 'Could not remove destination.')) });
+  const removeGroup = () => deleteGroup.mutate({ groupId }, { onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() })]); toast.success('Failover group deleted.'); navigate('/domains/failover'); }, onError: (err) => toast.error(errorMessage(err, 'Could not delete group.')) });
+  const copyLink = async () => {
+    try { await navigator.clipboard.writeText(`${window.location.origin}/r/${group.slug}`); toast.success('Public link copied.'); }
+    catch { toast.error('Clipboard access is unavailable. Copy the link from the field.'); }
+  };
+  if (!validId) return <div className="page"><Alert kind="danger">That failover group link is invalid.</Alert><Link className="btn btn-secondary mt-2" to="/domains/failover">Back to failover</Link></div>;
+  if (detailQuery.isLoading) return <div className="page"><div className="failover-skeleton"><div /><div /><div /></div></div>;
+  if (detailQuery.error || !detail) return <div className="page"><Alert kind="danger" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => detailQuery.refetch()}>Try again</button>}>{errorMessage(detailQuery.error, 'This failover group could not be found.')}</Alert><Link className="btn btn-secondary mt-2" to="/domains/failover"><ArrowLeft size={15} /> All failover groups</Link></div>;
+  const publicHref = `${window.location.origin}/r/${group.slug}`;
+  return <div className="page failover-page">
+    <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><Link to="/domains/failover">Failover</Link><ChevronRight size={14} /><span>{group.name}</span></div>
+    <div className="failover-detail-head">
+       <div><Link className="failover-back-link" to="/domains/failover"><ArrowLeft size={15} /> All groups</Link><div className="failover-detail-title"><div><span className="failover-kicker">Failover group</span><h1>{group.name}</h1></div><HealthPill enabled={group.enabled} health={group.healthyTargetCount ? 'healthy' : 'unhealthy'} /></div><div className="failover-meta-line"><span><SlidersHorizontal size={14} />{group.strategy === 'priority' ? 'Priority routing' : 'Round robin'}</span><span><Activity size={14} />{group.healthyTargetCount} of {group.targetCount} healthy</span><span><Clock3 size={14} />Checked {ago(group.lastCheckedAt).toLowerCase()}</span><span><RefreshCw size={14} />Auto-check every {checkIntervalMinutes}m</span></div></div>
+      <div className="failover-detail-actions"><button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>Settings</button><button type="button" className={`btn ${group.enabled ? 'btn-secondary' : 'btn-primary'}`} disabled={updateGroup.isPending} onClick={toggleGroup}>{updateGroup.isPending ? <span className="spinner" /> : null}{group.enabled ? 'Pause group' : 'Enable group'}</button><button type="button" className="btn btn-primary" onClick={runCheck} disabled={check.isPending}>{check.isPending ? <LoaderCircle size={16} className="failover-rotate" /> : <RefreshCw size={16} />} Check now</button></div>
+    </div>
+    <div className="failover-detail-grid">
+      <section className="card failover-targets-card"><div className="card-head failover-section-head"><div><span className="failover-kicker">Routing order</span><h2>Destinations <span className="faint">({targets.length})</span></h2></div><button type="button" className="btn btn-secondary btn-sm" title={targets.length >= maxTargets ? `Your plan allows up to ${maxTargets} destinations in this group.` : undefined} onClick={() => { setTargetFormError(''); setAddOpen((v) => !v); }} disabled={targets.length >= maxTargets}><Plus size={15} /> Add destination</button></div>
+        {activeTarget && <div className="failover-active-target"><span className="active-marker"><Check size={14} /></span><div><small>Currently selected</small><strong>{activeTarget.label}</strong><span>{activeTarget.url}</span></div><span className="active-live">Serving</span></div>}
+        {targets.length === 0 ? <Empty title="No destinations configured" action={<button type="button" className="btn btn-primary btn-sm" onClick={() => setAddOpen(true)}><Plus size={15} /> Add destination</button>}>Add at least two destinations for reliable failover.</Empty> : <div className="failover-target-list">{targets.map((target, index) => <article key={target.id} className={`failover-target-row ${target.id === group.activeTargetId ? 'is-active' : ''}`} data-testid={`row-failover-target-${target.id}`}>
+          <div className="target-order">{String(index + 1).padStart(2, '0')}<span>{target.priority === 1 ? 'Top priority' : `Priority ${target.priority}`}</span></div>
+          <div className="target-main"><div className="target-name-line"><strong>{target.label}</strong><HealthPill health={target.health} enabled={target.enabled} />{target.id === group.activeTargetId && <span className="active-tag">Active</span>}</div><a href={target.url} className="target-url" target="_blank" rel="noreferrer"><span>{target.url}</span><ExternalLink size={13} /></a><div className="target-stats"><span>{target.httpStatus ? `HTTP ${target.httpStatus}` : 'No response'}</span><span>{target.responseTimeMs != null ? `${target.responseTimeMs} ms` : '— ms'}</span><span>Checked {ago(target.lastCheckedAt).toLowerCase()}</span></div>{target.lastError && <div className="target-last-error"><CircleAlert size={13} />{target.lastError}</div>}</div>
+          <div className="target-controls"><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${target.label} up`} title="Move up" disabled={index === 0 || updateTargetStatus.isPending} onClick={() => moveTarget(target, index, -1)}><ArrowUp size={15} /></button><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${target.label} down`} title="Move down" disabled={index === targets.length - 1 || updateTargetStatus.isPending} onClick={() => moveTarget(target, index, 1)}><ArrowDown size={15} /></button><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Edit ${target.label}`} title="Edit" onClick={() => setEditTarget(target)}><SlidersHorizontal size={15} /></button><button type="button" className={`btn btn-ghost btn-sm target-enable ${target.enabled ? '' : 'is-paused'}`} onClick={() => toggleTarget(target)} disabled={updateTargetStatus.isPending}>{target.enabled ? 'Pause' : 'Enable'}</button><button type="button" className="btn btn-ghost btn-icon btn-sm target-delete" aria-label={`Remove ${target.label}`} title="Remove" disabled={targets.length <= 2 || deleteTarget.isPending} onClick={() => setDeletingTarget(target)}><Trash2 size={15} /></button></div>
+        </article>)}</div>}
+        {addOpen && <form className="failover-add-target" onSubmit={add}><div className="failover-add-title"><strong>Add destination</strong><button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setAddOpen(false)} aria-label="Close"><X size={16} /></button></div><div className="failover-add-grid"><Field label="URL" htmlFor="new-target-url"><input id="new-target-url" className="input" type="url" required placeholder="https://backup.example.com" value={newTarget.url} onChange={(e) => setNewTarget((v) => ({ ...v, url: e.target.value }))} /></Field><Field label="Label" htmlFor="new-target-label"><input id="new-target-label" className="input" required maxLength={100} placeholder="Backup" value={newTarget.label} onChange={(e) => setNewTarget((v) => ({ ...v, label: e.target.value }))} /></Field><Field label="Priority" htmlFor="new-target-priority"><input id="new-target-priority" className="input" type="number" min="1" max="100" value={newTarget.priority} onChange={(e) => setNewTarget((v) => ({ ...v, priority: e.target.value }))} /></Field></div>{targetFormError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{targetFormError}</div>}<div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setAddOpen(false)}>Cancel</button><button type="submit" className="btn btn-primary btn-sm" disabled={addTarget.isPending}>{addTarget.isPending && <span className="spinner" />} Add destination</button></div></form>}
+      </section>
+      <aside className="failover-side-stack">
+        <section className="card failover-share-card"><span className="failover-kicker">Public failover link</span><h3>Share this route</h3><p>Visitors are sent to an enabled destination that has passed its latest health check.</p><div className="failover-copy-field"><Link2 size={15} /><input readOnly value={publicHref} aria-label="Public failover link" /><button type="button" onClick={copyLink} aria-label="Copy public link"><Copy size={15} /></button></div><a href={publicHref} target="_blank" rel="noreferrer" className="failover-open-link">Open public link <ExternalLink size={13} /></a></section>
+        <section className="card failover-check-card"><div className="card-head"><h3>Recent checks</h3><span className="check-count">{latestChecks.length}</span></div>{checksQuery.isError && <div className="failover-inline-error">Couldn’t load check history. <button type="button" onClick={() => checksQuery.refetch()}>Retry</button></div>}{checksQuery.isLoading ? <div className="failover-check-loading"><div /><div /><div /></div> : latestChecks.length ? <div className="failover-check-list">{latestChecks.slice(0, 8).map((item) => <div className="failover-check-entry" key={item.id}><span className={`check-dot check-${item.health}`} /><div className="check-entry-main"><strong>{item.targetUrl}</strong><span>{ago(item.checkedAt)}{item.httpStatus ? ` · HTTP ${item.httpStatus}` : ''}{item.responseTimeMs != null ? ` · ${item.responseTimeMs} ms` : ''}</span>{item.error && <small>{item.error}</small>}</div><span className={`check-health-label check-${item.health}`}>{item.health}</span></div>)}</div> : <div className="failover-check-empty"><Activity size={18} /><span>No health checks yet</span><small>Run a check to see destination availability here.</small></div>}</section>
+        <button type="button" className="failover-delete-group" onClick={() => setConfirmDeleteGroup(true)}><Trash2 size={15} /> Delete this group</button>
+      </aside>
+    </div>
+    <div className="failover-strategy-note"><span className="strategy-note-mark"><Activity size={16} /></span><p><strong>{group.strategy === 'priority' ? 'Priority routing' : 'Round robin routing'}.</strong> {group.strategy === 'priority' ? 'The lowest priority number is preferred; unavailable destinations are skipped.' : 'Traffic rotates across enabled, healthy destinations.'} {targets.length < 2 && 'Add at least two destinations for effective failover.'}</p></div>
+    {editTarget && <TargetEditor groupId={groupId} target={editTarget} onClose={() => setEditTarget(null)} />}
+    {settingsOpen && <GroupSettings group={group} onClose={() => setSettingsOpen(false)} />}
+    <ConfirmDialog open={Boolean(deletingTarget)} title={`Remove ${deletingTarget?.label || 'destination'}?`} confirmLabel={deleteTarget.isPending ? 'Removing…' : 'Remove destination'} danger onConfirm={removeTarget} onCancel={() => !deleteTarget.isPending && setDeletingTarget(null)}>This destination will be removed from the group. A group must keep at least two destinations.</ConfirmDialog>
+    <ConfirmDialog open={confirmDeleteGroup} title={`Delete ${group.name}?`} confirmLabel={deleteGroup.isPending ? 'Deleting…' : 'Delete group'} danger onConfirm={removeGroup} onCancel={() => !deleteGroup.isPending && setConfirmDeleteGroup(false)}>This removes all destinations and check history. Public links for this group will stop resolving.</ConfirmDialog>
+  </div>;
+}
+
+export function PublicFailoverResolver() {
+  const { slug = '' } = useParams();
+  const safeSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
+  const resolutionQuery = useResolveRotationLink(slug, { query: { enabled: safeSlug, queryKey: getResolveRotationLinkQueryKey(slug), retry: false } });
+  const destination = resolutionQuery.data?.destinationUrl;
+  const safeDestination = useMemo(() => {
+    if (!destination) return '';
+    try {
+      const parsed = new URL(destination);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+    } catch { return ''; }
+  }, [destination]);
+  useTitle(resolutionQuery.data ? `Redirecting · ${resolutionQuery.data.groupName}` : 'Opening failover link');
+  useEffect(() => {
+    if (safeDestination) window.location.assign(safeDestination);
+  }, [safeDestination]);
+  if (safeDestination) {
+    return <main className="failover-resolver"><div className="resolver-card"><span className="resolver-mark"><Check size={22} /></span><span className="failover-kicker">Route resolved</span><h1>Taking you to a healthy destination</h1><p>Opening <strong>{resolutionQuery.data.groupName}</strong>…</p><a href={safeDestination}>Continue if you are not redirected <ExternalLink size={14} /></a></div></main>;
+  }
+  const failed = !safeSlug || resolutionQuery.isError || (!resolutionQuery.isLoading && resolutionQuery.data && !safeDestination);
+  return <main className="failover-resolver"><div className="resolver-card"><span className={`resolver-mark ${failed ? 'resolver-failed' : ''}`}>{failed ? <CircleAlert size={22} /> : <LoaderCircle size={22} className="failover-rotate" />}</span><span className="failover-kicker">PDF Genius AI · failover</span><h1>{failed ? 'This link is unavailable' : 'Finding a healthy destination'}</h1><p>{failed ? 'This route may be disabled, missing, or have no healthy destinations right now.' : 'Checking the route and selecting an available destination.'}</p>{failed && <Link to="/" className="btn btn-secondary mt-2">Back to PDF Genius AI</Link>}</div></main>;
+}

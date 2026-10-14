@@ -1,0 +1,21 @@
+# Production-style run on one machine:  docker compose up -d --build
+# Reads secrets from your .env file. Data (database + files) lives in the "pdfgenius-data" volume.
+services:
+  app:
+    build: .
+    image: pdf-genius-ai
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      DATA_DIR: /data
+      # Session cookies are Secure (https only) in production. To try the container over plain
+      # http://localhost, add COOKIE_SECURE=false to your .env file, and remove it again for real use.
+    volumes:
+      - pdfgenius-data:/data
+
+volumes:
+  pdfgenius-data:

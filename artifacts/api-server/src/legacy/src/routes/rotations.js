@@ -1,0 +1,267 @@
+import express from 'express';
+import {
+  AddRotationTargetBody,
+  AddRotationTargetParams,
+  AddRotationTargetResponse,
+  CheckRotationGroupResponse,
+  CheckRotationGroupParams,
+  CreateRotationGroupBody,
+  CreateRotationGroupResponse,
+  DeleteRotationGroupParams,
+  DeleteRotationTargetParams,
+  GetRotationGroupParams,
+  GetRotationGroupResponse,
+  GetRotationSummaryResponse,
+  ListRotationChecksParams,
+  ListRotationChecksResponse,
+  ListRotationGroupsResponse,
+  ResolveRotationLinkParams,
+  ResolveRotationLinkResponse,
+  UpdateRotationGroupBody,
+  UpdateRotationGroupParams,
+  UpdateRotationGroupResponse,
+  UpdateRotationTargetBody,
+  UpdateRotationTargetParams,
+  UpdateRotationTargetResponse,
+} from '@workspace/api-zod';
+import pino from 'pino';
+import { requireAuth, requireVerified } from '../middleware/auth.js';
+import { rotationCheckLimiter, rotationResolveLimiter } from '../middleware/security.js';
+import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../lib/errors.js';
+import { db } from '../db.js';
+import {
+  checkRotationGroup,
+  getRotationDetail,
+  getRotationSummary,
+  listRotationGroups,
+  maxFailoverGroupsFor,
+  maxFailoverTargetsFor,
+  normalizeTargetUrl,
+  resolveRotationLink,
+} from '../services/rotations.js';
+
+export const rotationsRouter = express.Router();
+const logger = pino();
+
+rotationsRouter.get('/r/:slug', rotationResolveLimiter, (req, res) => {
+  const { slug } = ResolveRotationLinkParams.parse({ slug: req.params.slug });
+  res.json(ResolveRotationLinkResponse.parse(resolveRotationLink(slug)));
+});
+
+const manage = express.Router();
+manage.use(requireAuth);
+rotationsRouter.use('/rotation-groups', manage);
+
+function groupId(req, schema = GetRotationGroupParams) {
+  return schema.parse({ groupId: Number(req.params.groupId) }).groupId;
+}
+
+function targetParams(req, schema) {
+  return schema.parse({
+    groupId: Number(req.params.groupId),
+    targetId: Number(req.params.targetId),
+  });
+}
+
+function ownGroup(id, userId) {
+  const row = db.prepare('SELECT id, user_id, name, slug FROM rotation_groups WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!row) throw notFound('That failover group is not in your account.');
+  return row;
+}
+
+function assertGroupCapacity(user) {
+  const max = maxFailoverGroupsFor(user);
+  const used = db.prepare('SELECT COUNT(*) AS n FROM rotation_groups WHERE user_id = ?').get(user.id).n;
+  if (max !== -1 && used >= max) {
+    throw new ApiError(403, 'FAILOVER_GROUP_LIMIT', `Your ${user.plan} plan can have up to ${max} failover group${max === 1 ? '' : 's'}.`);
+  }
+}
+
+function assertTargetCapacity(user, groupId, adding = 1) {
+  const max = maxFailoverTargetsFor(user);
+  const used = db.prepare('SELECT COUNT(*) AS n FROM rotation_targets WHERE group_id = ?').get(groupId).n;
+  if (max !== -1 && used + adding > max) {
+    throw new ApiError(403, 'FAILOVER_TARGET_LIMIT', `Your ${user.plan} plan can have up to ${max} targets in a failover group.`);
+  }
+}
+
+function uniqueTargets(targets) {
+  const normalized = targets.map((target) => ({
+    ...target,
+    url: normalizeTargetUrl(target.url),
+    label: target.label.trim() || new URL(target.url).hostname,
+  }));
+  const seen = new Set();
+  for (const target of normalized) {
+    if (seen.has(target.url)) throw conflict('A target URL can only appear once in a group.', 'DUPLICATE_TARGET');
+    seen.add(target.url);
+  }
+  return normalized;
+}
+
+manage.get('/summary', (req, res) => {
+  res.json(GetRotationSummaryResponse.parse(getRotationSummary(req.user.id)));
+});
+
+manage.get('/', (req, res) => {
+  res.json(ListRotationGroupsResponse.parse(listRotationGroups(req.user.id)));
+});
+
+manage.post('/', requireVerified, (req, res) => {
+  const body = CreateRotationGroupBody.parse(req.body);
+  const targets = uniqueTargets(body.targets);
+  const now = Date.now();
+  let inserted;
+  try {
+    inserted = db.transaction(() => {
+      assertGroupCapacity(req.user);
+      assertTargetCapacity(req.user, -1, targets.length);
+      const group = db.prepare(`
+        INSERT INTO rotation_groups (user_id, name, slug, strategy, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?)
+      `).run(req.user.id, body.name.trim(), body.slug.toLowerCase(), body.strategy, now, now);
+      const groupIdValue = Number(group.lastInsertRowid);
+      const insertTarget = db.prepare(`
+        INSERT INTO rotation_targets (group_id, url, label, priority, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const target of targets) {
+        insertTarget.run(groupIdValue, target.url, target.label, target.priority, target.enabled === false ? 0 : 1, now, now);
+      }
+      return groupIdValue;
+    }).immediate();
+  } catch (error) {
+    if (String(error?.code).startsWith('SQLITE_CONSTRAINT') && String(error?.message).includes('slug')) {
+      throw conflict('That public link slug is already in use. Choose another one.', 'SLUG_TAKEN');
+    }
+    if (String(error?.code).startsWith('SQLITE_CONSTRAINT') && String(error?.message).includes('url')) {
+      throw conflict('A target URL can only appear once in a group.', 'DUPLICATE_TARGET');
+    }
+    throw error;
+  }
+  const detail = getRotationDetail(inserted, req.user.id);
+  res.status(201).json(CreateRotationGroupResponse.parse(detail));
+  void checkRotationGroup(inserted, req.user.id, { notify: false })
+    .catch((error) => logger.warn({ err: error, groupId: inserted }, 'Initial failover health check failed'));
+});
+
+manage.get('/:groupId', (req, res) => {
+  const id = groupId(req);
+  res.json(GetRotationGroupResponse.parse(getRotationDetail(id, req.user.id)));
+});
+
+manage.patch('/:groupId', (req, res) => {
+  const id = groupId(req, UpdateRotationGroupParams);
+  const group = ownGroup(id, req.user.id);
+  const body = UpdateRotationGroupBody.parse(req.body);
+  const fields = [];
+  const values = [];
+  if (body.name !== undefined) { fields.push('name = ?'); values.push(body.name.trim()); }
+  if (body.strategy !== undefined) { fields.push('strategy = ?'); values.push(body.strategy); }
+  if (body.enabled !== undefined) { fields.push('enabled = ?'); values.push(body.enabled ? 1 : 0); }
+  if (fields.length) {
+    fields.push('updated_at = ?');
+    values.push(Date.now(), id, req.user.id);
+    db.prepare(`UPDATE rotation_groups SET ${fields.join(', ')} WHERE id = ? AND user_id = ?`).run(...values);
+  }
+  res.json(UpdateRotationGroupResponse.parse(getRotationDetail(group.id, req.user.id)));
+});
+
+manage.delete('/:groupId', (req, res) => {
+  const id = groupId(req, DeleteRotationGroupParams);
+  ownGroup(id, req.user.id);
+  db.prepare('DELETE FROM rotation_groups WHERE id = ? AND user_id = ?').run(id, req.user.id);
+  res.status(204).end();
+});
+
+manage.post('/:groupId/targets', (req, res) => {
+  const id = groupId(req, AddRotationTargetParams);
+  ownGroup(id, req.user.id);
+  const body = AddRotationTargetBody.parse(req.body);
+  const target = uniqueTargets([body])[0];
+  const now = Date.now();
+  try {
+    db.transaction(() => {
+      assertTargetCapacity(req.user, id);
+      db.prepare(`
+        INSERT INTO rotation_targets (group_id, url, label, priority, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(id, target.url, target.label, target.priority, target.enabled === false ? 0 : 1, now, now);
+      db.prepare('UPDATE rotation_groups SET updated_at = ? WHERE id = ?').run(now, id);
+    }).immediate();
+  } catch (error) {
+    if (String(error?.code).startsWith('SQLITE_CONSTRAINT')) {
+      throw conflict('That URL is already a target in this group.', 'DUPLICATE_TARGET');
+    }
+    throw error;
+  }
+  res.status(201).json(AddRotationTargetResponse.parse(getRotationDetail(id, req.user.id)));
+});
+
+manage.patch('/:groupId/targets/:targetId', (req, res) => {
+  const { groupId: id, targetId } = targetParams(req, UpdateRotationTargetParams);
+  ownGroup(id, req.user.id);
+  const body = UpdateRotationTargetBody.parse(req.body);
+  const current = db.prepare('SELECT * FROM rotation_targets WHERE id = ? AND group_id = ?').get(targetId, id);
+  if (!current) throw notFound('That target is not in this failover group.');
+
+  const fields = [];
+  const values = [];
+  if (body.url !== undefined) {
+    const url = normalizeTargetUrl(body.url);
+    if (url !== current.url && db.prepare('SELECT 1 FROM rotation_targets WHERE group_id = ? AND url = ? AND id != ?').get(id, url, targetId)) {
+      throw conflict('That URL is already a target in this group.', 'DUPLICATE_TARGET');
+    }
+    fields.push('url = ?');
+    values.push(url);
+    if (url !== current.url) {
+      fields.push("health = 'unknown'", 'http_status = NULL', 'response_time_ms = NULL', 'last_checked_at = NULL', 'last_error = NULL');
+    }
+  }
+  if (body.label !== undefined) { fields.push('label = ?'); values.push(body.label.trim() || current.label); }
+  if (body.priority !== undefined) { fields.push('priority = ?'); values.push(body.priority); }
+  if (body.enabled !== undefined) { fields.push('enabled = ?'); values.push(body.enabled ? 1 : 0); }
+  if (fields.length) {
+    fields.push('updated_at = ?');
+    values.push(Date.now(), targetId, id);
+    db.transaction(() => {
+      db.prepare(`UPDATE rotation_targets SET ${fields.join(', ')} WHERE id = ? AND group_id = ?`).run(...values);
+      const changedDestination = body.url !== undefined && normalizeTargetUrl(body.url) !== current.url;
+      if (body.enabled === false || changedDestination) {
+        db.prepare('UPDATE rotation_groups SET active_target_id = NULL, updated_at = ? WHERE id = ? AND active_target_id = ?')
+          .run(Date.now(), id, targetId);
+      }
+      db.prepare('UPDATE rotation_groups SET updated_at = ? WHERE id = ?').run(Date.now(), id);
+    }).immediate();
+  }
+  res.json(UpdateRotationTargetResponse.parse(getRotationDetail(id, req.user.id)));
+});
+
+manage.delete('/:groupId/targets/:targetId', (req, res) => {
+  const { groupId: id, targetId } = targetParams(req, DeleteRotationTargetParams);
+  ownGroup(id, req.user.id);
+  db.transaction(() => {
+    const target = db.prepare('SELECT id FROM rotation_targets WHERE id = ? AND group_id = ?').get(targetId, id);
+    if (!target) throw notFound('That target is not in this failover group.');
+    const targetCount = db.prepare('SELECT COUNT(*) AS n FROM rotation_targets WHERE group_id = ?').get(id).n;
+    if (targetCount <= 2) throw badRequest('Keep at least two targets in a failover group. Add another target before removing this one.', 'MINIMUM_TARGETS');
+    db.prepare('DELETE FROM rotation_targets WHERE id = ? AND group_id = ?').run(targetId, id);
+    db.prepare('UPDATE rotation_groups SET updated_at = ?, active_target_id = CASE WHEN active_target_id = ? THEN NULL ELSE active_target_id END WHERE id = ?')
+      .run(Date.now(), targetId, id);
+  }).immediate();
+  res.status(204).end();
+});
+
+manage.post('/:groupId/check', rotationCheckLimiter, asyncHandler(async (req, res) => {
+  const id = groupId(req, CheckRotationGroupParams);
+  ownGroup(id, req.user.id);
+  const result = await checkRotationGroup(id, req.user.id);
+  res.json(CheckRotationGroupResponse.parse(result));
+}));
+
+manage.get('/:groupId/checks', (req, res) => {
+  const id = groupId(req, ListRotationChecksParams);
+  ownGroup(id, req.user.id);
+  const detail = getRotationDetail(id, req.user.id);
+  res.json(ListRotationChecksResponse.parse(detail.checks));
+});

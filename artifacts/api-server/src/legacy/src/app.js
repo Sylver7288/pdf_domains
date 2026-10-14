@@ -1,0 +1,79 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { config } from './config.js';
+import { securityHeaders, csrfGuard, apiLimiter } from './middleware/security.js';
+import { attachUser } from './middleware/auth.js';
+import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import { publicRouter } from './routes/public.js';
+import { authRouter } from './routes/auth.js';
+import { meRouter } from './routes/me.js';
+import { toolsRouter } from './routes/tools.js';
+import { documentsRouter } from './routes/documents.js';
+import { aiRouter } from './routes/ai.js';
+import { historyRouter } from './routes/history.js';
+import { filesRouter } from './routes/files.js';
+import { billingRouter, razorpayWebhook } from './routes/billing.js';
+import { adminRouter } from './routes/admin.js';
+import { domainsRouter } from './routes/domains.js';
+import { rotationsRouter } from './routes/rotations.js';
+
+export function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  if (config.trustProxy) app.set('trust proxy', config.trustProxy);
+
+  app.use(securityHeaders());
+  app.get('/api/healthz', (req, res) => res.json({ status: 'ok' }));
+
+  // The webhook signature covers the raw bytes, so it is registered before the JSON parser.
+  app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: '1mb' }), razorpayWebhook);
+
+  app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
+
+  const api = express.Router();
+  api.use(csrfGuard);
+  api.use(attachUser);
+  api.use(apiLimiter);
+  api.use(publicRouter);
+  api.use('/auth', authRouter);
+  api.use('/me', meRouter);
+  api.use('/tools', toolsRouter);
+  api.use('/documents', documentsRouter);
+  api.use('/ai', aiRouter);
+  api.use('/history', historyRouter);
+  api.use('/files', filesRouter);
+  api.use('/billing', billingRouter);
+  api.use('/domains', domainsRouter);
+  api.use(rotationsRouter);
+  api.use('/admin', adminRouter);
+  api.use(notFoundHandler);
+  app.use('/api', api);
+
+  // In production the built React app is served by this same server (same origin, so cookies just work).
+  const indexFile = path.join(config.clientDist, 'index.html');
+  if (fs.existsSync(indexFile)) {
+    app.use(
+      express.static(config.clientDist, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(path.sep + 'assets' + path.sep)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      }),
+    );
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexFile);
+    });
+  } else {
+    app.get('/', (req, res) => {
+      res.type('text/plain').send('PDF Genius AI API is running. Build the client with "npm run build" or start the dev server with "npm run dev".');
+    });
+  }
+
+  app.use(errorHandler);
+  return app;
+}

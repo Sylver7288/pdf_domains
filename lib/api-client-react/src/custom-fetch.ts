@@ -336,6 +336,9 @@ export async function customFetch<T = unknown>(
   }
 
   const headers = mergeHeaders(isRequest(input) ? input.headers : undefined, headersInit);
+  if (!headers.has("x-requested-with")) {
+    headers.set("x-requested-with", "pdfgenius");
+  }
 
   if (
     typeof init.body === "string" &&

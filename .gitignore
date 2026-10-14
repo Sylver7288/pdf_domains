@@ -31,6 +31,8 @@ node_modules
 /.sass-cache
 /connect.lock
 /coverage
+/artifacts/api-server/src/legacy/data/
+/artifacts/api-server/src/data/
 /libpeerconnection.log
 npm-debug.log
 yarn-error.log

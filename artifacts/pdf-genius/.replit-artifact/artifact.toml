@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "PDF Genius AI"
+description = "A PDF tools SaaS with a domain workspace for tracking registration expiry and configuring account-owned failover groups. Users can manage mirror targets, view health status, and redirect visitors through a stable link."
+version = "1.0.0"
+id = "artifacts/pdf-genius"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23495
+
+[services.development]
+run = "pnpm --filter @workspace/pdf-genius run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/pdf-genius", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/pdf-genius/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23495"
+BASE_PATH = "/"

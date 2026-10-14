@@ -1,0 +1,410 @@
+import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP } from 'node:net';
+import pino from 'pino';
+import { db } from '../db.js';
+import { config, emailEnabled } from '../config.js';
+import { limitsFor } from '../plans.js';
+import { getAlertSettings } from './domains.js';
+import { sendMail } from './mailer.js';
+import { escapeTelegram, sendTelegram } from './telegram.js';
+import { badRequest, notFound } from '../lib/errors.js';
+
+const logger = pino();
+const CHECK_TIMEOUT_MS = 4500;
+const MAX_RECENT_CHECKS = 30;
+const MINUTE = 60 * 1000;
+let monitorRun = null;
+
+const iso = (value) => value == null ? null : new Date(Number(value)).toISOString();
+const clampText = (value, max = 240) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+
+function isPublicIpv4(address) {
+  const parts = address.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [a, b, c] = parts;
+  return !(
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113)
+  );
+}
+
+function isPublicIpv6(address) {
+  const value = address.toLowerCase().split('%')[0];
+  if (value.startsWith('::ffff:') || value === '::' || value === '::1') return false;
+  const first = Number.parseInt(value.split(':')[0] || '0', 16);
+  // Only globally routable 2000::/3 addresses are accepted. Exclude 6to4 and
+  // documentation space even though they sit inside that allocation.
+  return first >= 0x2000 && first <= 0x3fff &&
+    first !== 0x2002 && !value.startsWith('2001:db8:');
+}
+
+function isPublicAddress(record) {
+  return record.family === 4 ? isPublicIpv4(record.address) :
+    record.family === 6 ? isPublicIpv6(record.address) : false;
+}
+
+export function normalizeTargetUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw).trim());
+  } catch {
+    throw badRequest('Enter a complete target URL, such as https://example.com.', 'INVALID_TARGET_URL');
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) {
+    throw badRequest('Targets must be HTTP or HTTPS URLs without credentials or fragments.', 'INVALID_TARGET_URL');
+  }
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!hostname || hostname === 'localhost' || hostname.endsWith('.localhost') ||
+      hostname.endsWith('.local') || hostname.endsWith('.internal') ||
+      !hostname.includes('.') || isIP(hostname)) {
+    throw badRequest('Use a public domain name for each target, not a local or literal IP address.', 'PRIVATE_TARGET');
+  }
+  if (url.port && !['80', '443'].includes(url.port)) {
+    throw badRequest('Targets may use only the standard HTTP and HTTPS ports.', 'UNSUPPORTED_TARGET_PORT');
+  }
+  url.hostname = hostname;
+  return url.toString();
+}
+
+async function resolvePublicAddress(hostname) {
+  let records;
+  try {
+    records = await dns.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    throw new Error('The target hostname could not be resolved.');
+  }
+  if (!records.length || records.some((record) => !isPublicAddress(record))) {
+    throw new Error('The target resolves to a private or reserved network address.');
+  }
+  return records[0];
+}
+
+function requestStatus(url, method, address) {
+  const transport = url.protocol === 'https:' ? https : http;
+  return new Promise((resolve) => {
+    const req = transport.request(url, {
+      method,
+      headers: {
+        'user-agent': 'PDF-Genius-Domain-Failover/1.0',
+        accept: '*/*',
+        connection: 'close',
+        ...(method === 'GET' ? { range: 'bytes=0-0' } : {}),
+      },
+      lookup: (_hostname, options, callback) => {
+        if (options?.all) callback(null, [address]);
+        else callback(null, address.address, address.family);
+      },
+    }, (res) => {
+      const status = res.statusCode || 0;
+      resolve({ status });
+      res.destroy();
+    });
+    req.setTimeout(CHECK_TIMEOUT_MS, () => req.destroy(new Error('Target check timed out.')));
+    req.on('error', (error) => {
+      resolve({ error: error?.message === 'Target check timed out.' ? error.message : 'The target could not be reached.' });
+    });
+    req.end();
+  });
+}
+
+async function checkTarget(urlValue) {
+  const startedAt = Date.now();
+  try {
+    const normalized = normalizeTargetUrl(urlValue);
+    const url = new URL(normalized);
+    const address = await resolvePublicAddress(url.hostname);
+    let response = await requestStatus(url, 'HEAD', address);
+    if (response.status === 405 || response.status === 501) {
+      response = await requestStatus(url, 'GET', address);
+    }
+    const healthy = response.status >= 200 && response.status < 400 ||
+      response.status === 401 || response.status === 403 || response.status === 429;
+    return {
+      health: healthy ? 'healthy' : 'unhealthy',
+      httpStatus: response.status || null,
+      responseTimeMs: Math.max(0, Date.now() - startedAt),
+      error: response.error ? clampText(response.error) : healthy ? null : 'The target returned an unsuccessful HTTP status.',
+    };
+  } catch (error) {
+    return {
+      health: 'unhealthy',
+      httpStatus: null,
+      responseTimeMs: Math.max(0, Date.now() - startedAt),
+      error: clampText(error?.message || 'The target could not be checked.'),
+    };
+  }
+}
+
+function targetView(row) {
+  return {
+    id: Number(row.id),
+    url: row.url,
+    label: row.label,
+    priority: Number(row.priority),
+    enabled: Boolean(row.enabled),
+    health: row.health,
+    httpStatus: row.http_status == null ? null : Number(row.http_status),
+    responseTimeMs: row.response_time_ms == null ? null : Number(row.response_time_ms),
+    lastCheckedAt: iso(row.last_checked_at),
+    lastError: row.last_error || null,
+  };
+}
+
+function checkView(row) {
+  return {
+    id: Number(row.id),
+    targetId: Number(row.target_id),
+    targetUrl: row.target_url,
+    health: row.health,
+    httpStatus: row.http_status == null ? null : Number(row.http_status),
+    responseTimeMs: row.response_time_ms == null ? null : Number(row.response_time_ms),
+    checkedAt: iso(row.checked_at),
+    error: row.error || null,
+  };
+}
+
+function groupView(row) {
+  return {
+    id: Number(row.id),
+    name: row.name,
+    slug: row.slug,
+    strategy: row.strategy,
+    enabled: Boolean(row.enabled),
+    targetCount: Number(row.target_count ?? 0),
+    healthyTargetCount: Number(row.healthy_target_count ?? 0),
+    activeTargetId: row.active_target_id == null ? null : Number(row.active_target_id),
+    lastCheckedAt: iso(row.last_checked_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+const GROUP_SELECT = `
+  SELECT g.*,
+    (SELECT COUNT(*) FROM rotation_targets t WHERE t.group_id = g.id) AS target_count,
+    (SELECT COUNT(*) FROM rotation_targets t WHERE t.group_id = g.id AND t.enabled = 1 AND t.health = 'healthy') AS healthy_target_count
+  FROM rotation_groups g
+`;
+
+export function maxFailoverGroupsFor(user) {
+  return user.role === 'admin' ? -1 : limitsFor(user.plan).maxFailoverGroups;
+}
+
+export function maxFailoverTargetsFor(user) {
+  return user.role === 'admin' ? 20 : limitsFor(user.plan).maxFailoverTargets;
+}
+
+export function listRotationGroups(userId) {
+  return db.prepare(`${GROUP_SELECT} WHERE g.user_id = ? ORDER BY g.created_at DESC, g.id DESC`)
+    .all(userId).map(groupView);
+}
+
+export function getRotationGroup(groupId, userId) {
+  const row = db.prepare(`${GROUP_SELECT} WHERE g.id = ? AND g.user_id = ?`).get(groupId, userId);
+  if (!row) throw notFound('That failover group is not in your account.');
+  return row;
+}
+
+export function getRotationDetail(groupId, userId) {
+  const group = getRotationGroup(groupId, userId);
+  const targets = db.prepare('SELECT * FROM rotation_targets WHERE group_id = ? ORDER BY priority, id').all(groupId).map(targetView);
+  const checks = db.prepare(
+    'SELECT * FROM rotation_checks WHERE group_id = ? AND user_id = ? ORDER BY checked_at DESC, id DESC LIMIT ?',
+  ).all(groupId, userId, MAX_RECENT_CHECKS).map(checkView);
+  return { group: groupView(group), targets, checks };
+}
+
+export function getRotationSummary(userId) {
+  const groups = listRotationGroups(userId);
+  const targetCounts = db.prepare(`
+    SELECT
+      SUM(CASE WHEN t.enabled = 1 AND t.health = 'healthy' THEN 1 ELSE 0 END) AS healthy,
+      SUM(CASE WHEN t.enabled = 1 AND t.health = 'unhealthy' THEN 1 ELSE 0 END) AS unhealthy
+    FROM rotation_targets t
+    JOIN rotation_groups g ON g.id = t.group_id
+    WHERE g.user_id = ?
+  `).get(userId);
+  const todayStart = new Date();
+  todayStart.setUTCHours(0, 0, 0, 0);
+  const checksToday = db.prepare('SELECT COUNT(*) AS n FROM rotation_checks WHERE user_id = ? AND checked_at >= ?')
+    .get(userId, todayStart.getTime()).n;
+  const recentChecks = db.prepare(`
+    SELECT c.* FROM rotation_checks c
+    WHERE c.user_id = ?
+    ORDER BY c.checked_at DESC, c.id DESC
+    LIMIT 12
+  `).all(userId).map(checkView);
+  return {
+    groupCount: groups.length,
+    enabledGroupCount: groups.filter((group) => group.enabled).length,
+    healthyTargetCount: Number(targetCounts.healthy || 0),
+    unhealthyTargetCount: Number(targetCounts.unhealthy || 0),
+    checksToday: Number(checksToday),
+    groups,
+    recentChecks,
+  };
+}
+
+function pickFallback(group, targets) {
+  const healthy = targets.filter((target) => target.enabled && target.health === 'healthy')
+    .sort((a, b) => Number(a.priority) - Number(b.priority) || Number(a.id) - Number(b.id));
+  if (!healthy.length) return null;
+  if (group.strategy === 'round_robin' && group.active_target_id != null) {
+    const current = healthy.find((target) => Number(target.id) === Number(group.active_target_id));
+    if (current) return current;
+  }
+  return healthy[0];
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
+
+async function notifyTransitions(group, userId, transitions, activeTargetId) {
+  if (!transitions.length) return;
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user || user.status !== 'active') return;
+  const settings = getAlertSettings(userId);
+  const active = db.prepare('SELECT label, url FROM rotation_targets WHERE id = ?').get(activeTargetId);
+  const entries = transitions.map(({ target, from, to }) =>
+    `${target.label} (${target.url}) changed from ${from} to ${to}.`);
+  if (active) entries.push(`Current healthy destination: ${active.label} (${active.url}).`);
+  const pageUrl = `${config.appUrl}/domains/failover/${group.id}`;
+  if (settings.emailEnabled && emailEnabled() && (!config.mail.requireVerification || user.email_verified)) {
+    const safeName = clampText(group.name, 100).replace(/[\r\n]/g, ' ');
+    const text = `Failover health changed for ${safeName}.\n\n${entries.join('\n')}\n\nManage this group: ${pageUrl}`;
+    const html = `<p>Failover health changed for <strong>${escapeHtml(safeName)}</strong>.</p><ul>${entries.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul><p><a href="${escapeHtml(pageUrl)}">Manage this group</a></p>`;
+    try {
+      await sendMail({ to: user.email, subject: `Failover health update: ${safeName}`, text, html });
+    } catch (error) {
+      logger.warn({ err: error, userId, groupId: group.id }, 'Could not send failover email alert');
+    }
+  }
+  if (settings.telegramEnabled && settings.telegramToken && settings.telegramChatId) {
+    try {
+      const result = await sendTelegram({
+        token: settings.telegramToken,
+        chatId: settings.telegramChatId,
+        header: `Domain failover update: <b>${escapeTelegram(group.name)}</b>`,
+        entries: entries.map(escapeTelegram),
+      });
+      if (!result.ok) logger.warn({ userId, groupId: group.id }, 'Could not send failover Telegram alert');
+    } catch (error) {
+      logger.warn({ err: error, userId, groupId: group.id }, 'Could not send failover Telegram alert');
+    }
+  }
+}
+
+export async function checkRotationGroup(groupId, userId, { notify = true } = {}) {
+  const initialGroup = getRotationGroup(groupId, userId);
+  const targetRows = db.prepare(
+    'SELECT * FROM rotation_targets WHERE group_id = ? AND enabled = 1 ORDER BY priority, id',
+  ).all(groupId);
+  const results = await Promise.all(targetRows.map(async (target) => ({
+    target,
+    result: await checkTarget(target.url),
+  })));
+  const now = Date.now();
+  const transitions = [];
+  let activeTargetId = null;
+
+  db.transaction(() => {
+    for (const { target, result } of results) {
+      const current = db.prepare('SELECT * FROM rotation_targets WHERE id = ? AND group_id = ?').get(target.id, groupId);
+      if (!current) continue;
+      const previousHealth = current.health;
+      db.prepare(`
+        UPDATE rotation_targets
+        SET health = ?, http_status = ?, response_time_ms = ?, last_checked_at = ?, last_error = ?, updated_at = ?
+        WHERE id = ? AND group_id = ?
+      `).run(result.health, result.httpStatus, result.responseTimeMs, now, result.error, now, target.id, groupId);
+      db.prepare(`
+        INSERT INTO rotation_checks (group_id, target_id, user_id, target_url, health, http_status, response_time_ms, error, checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(groupId, target.id, userId, current.url, result.health, result.httpStatus, result.responseTimeMs, result.error, now);
+      if (notify && previousHealth !== 'unknown' && previousHealth !== result.health) {
+        transitions.push({ target: { ...current, label: current.label, url: current.url }, from: previousHealth, to: result.health });
+      }
+    }
+    const refreshedTargets = db.prepare('SELECT * FROM rotation_targets WHERE group_id = ? ORDER BY priority, id').all(groupId);
+    const currentGroup = db.prepare('SELECT * FROM rotation_groups WHERE id = ? AND user_id = ?').get(groupId, userId);
+    const preferred = currentGroup ? pickFallback(currentGroup, refreshedTargets) : null;
+    activeTargetId = preferred ? Number(preferred.id) : null;
+    db.prepare('UPDATE rotation_groups SET active_target_id = ?, last_checked_at = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+      .run(activeTargetId, now, now, groupId, userId);
+  }).immediate();
+
+  if (notify && transitions.length) await notifyTransitions(initialGroup, userId, transitions, activeTargetId);
+  const detail = getRotationDetail(groupId, userId);
+  return {
+    checkedCount: results.length,
+    healthyCount: detail.targets.filter((target) => target.enabled && target.health === 'healthy').length,
+    activeTargetId: detail.group.activeTargetId,
+    targets: detail.targets,
+  };
+}
+
+export async function runRotationMonitor({ now = Date.now() } = {}) {
+  if (monitorRun) return monitorRun;
+  monitorRun = (async () => {
+    const groups = db.prepare(`
+      SELECT g.id, g.user_id, g.last_checked_at, u.plan, u.role, u.status
+      FROM rotation_groups g
+      JOIN users u ON u.id = g.user_id
+      WHERE g.enabled = 1 AND u.status = 'active'
+      ORDER BY g.last_checked_at IS NOT NULL, g.last_checked_at, g.id
+      LIMIT 200
+    `).all();
+    let checkedGroups = 0;
+    for (const group of groups) {
+      const interval = group.role === 'admin' ? 5 : limitsFor(group.plan).failoverCheckIntervalMinutes;
+      if (group.last_checked_at && now - Number(group.last_checked_at) < interval * MINUTE) continue;
+      try {
+        await checkRotationGroup(Number(group.id), Number(group.user_id));
+        checkedGroups++;
+      } catch (error) {
+        logger.error({ err: error, groupId: group.id }, 'Scheduled failover health check failed');
+      }
+    }
+    return { checkedGroups };
+  })().finally(() => {
+    monitorRun = null;
+  });
+  return monitorRun;
+}
+
+export function resolveRotationLink(slug) {
+  const resolution = db.transaction(() => {
+    const group = db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE AND enabled = 1').get(slug);
+    if (!group) return null;
+    const owner = db.prepare('SELECT plan, role, status FROM users WHERE id = ?').get(group.user_id);
+    if (!owner || owner.status !== 'active' || group.last_checked_at == null) return null;
+    const checkInterval = owner.role === 'admin' ? 5 : limitsFor(owner.plan).failoverCheckIntervalMinutes;
+    if (Date.now() - Number(group.last_checked_at) > checkInterval * MINUTE * 2) return null;
+    const targets = db.prepare(`
+      SELECT * FROM rotation_targets
+      WHERE group_id = ? AND enabled = 1 AND health = 'healthy'
+      ORDER BY priority, id
+    `).all(group.id);
+    if (!targets.length) return null;
+    const index = group.strategy === 'priority'
+      ? 0
+      : Number(group.cursor || 0) % targets.length;
+    const target = targets[index];
+    const nextCursor = group.strategy === 'priority' ? Number(group.cursor || 0) : (index + 1) % targets.length;
+    db.prepare('UPDATE rotation_groups SET cursor = ?, active_target_id = ?, updated_at = ? WHERE id = ?')
+      .run(nextCursor, target.id, Date.now(), group.id);
+    return { groupName: group.name, destinationUrl: target.url };
+  }).immediate();
+  if (!resolution) throw notFound('This failover link is unavailable because its group is disabled or has no healthy targets.');
+  return resolution;
+}
