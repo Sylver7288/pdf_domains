@@ -15,6 +15,12 @@ Domain failover must not be available to Free-plan accounts. The demo is for pre
 
 **How to apply:** enforce Pro access in the UI, management API, public-link owner eligibility, and scheduled checks. Keep administrator access and use a Pro demo account for preview.
 
+The user wants visitors to enter through their own entry domain, not only the app's generated `/r/` link.
+
+**Why:** the user selected “My own entry domain” when asked which entry address visitors should use.
+
+**How to apply:** include custom entry-domain configuration and ownership verification in failover work; distinguish preview configuration from a live domain connection. Do not publish or change DNS without approval.
+
 The editable project was prepared as a clean copy without the original SQLite database or `.env`; the user approved removing the raw ZIP uploads. Existing accounts and data from those archives are intentionally not present.
 
 **Why:** the user selected a sanitized project copy and approved removing both raw uploads.
