@@ -193,6 +193,7 @@ function checkView(row) {
 
 function groupView(row) {
   return {
+    monitoringCountries: JSON.parse(row.monitoring_countries || '[]'),
     entryDomain: row.entry_domain || null,
     id: Number(row.id),
     name: row.name,

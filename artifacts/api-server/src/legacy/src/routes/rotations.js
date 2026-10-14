@@ -105,6 +105,16 @@ function uniqueTargets(targets) {
   return normalized;
 }
 
+function selectedCountries(countries) {
+  // Keep this validation explicit as not all schema generators enforce uniqueItems.
+  if (!Array.isArray(countries) || countries.length < 1 || countries.length > 4 ||
+      countries.some((country) => !['IN', 'ID', 'VN', 'MY'].includes(country)) ||
+      new Set(countries).size !== countries.length) {
+    throw badRequest('Select at least one country: India, Indonesia, Vietnam or Malaysia. Each country may appear only once.', 'INVALID_MONITORING_COUNTRIES');
+  }
+  return JSON.stringify(countries);
+}
+
 manage.get('/summary', (req, res) => {
   res.json(GetRotationSummaryResponse.parse(getRotationSummary(req.user.id)));
 });
@@ -117,6 +127,7 @@ manage.post('/', requireVerified, (req, res) => {
   const body = CreateRotationGroupBody.parse(req.body);
   const targets = uniqueTargets(body.targets);
   const entryDomain = normalizeEntryDomain(body.entryDomain);
+  const countries = selectedCountries(body.monitoringCountries);
   const now = Date.now();
   let inserted;
   try {
@@ -124,9 +135,9 @@ manage.post('/', requireVerified, (req, res) => {
       assertGroupCapacity(req.user);
       assertTargetCapacity(req.user, -1, targets.length);
       const group = db.prepare(`
-        INSERT INTO rotation_groups (user_id, name, slug, strategy, entry_domain, enabled, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-      `).run(req.user.id, body.name.trim(), body.slug.toLowerCase(), body.strategy, entryDomain, now, now);
+        INSERT INTO rotation_groups (user_id, name, slug, strategy, entry_domain, monitoring_countries, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `).run(req.user.id, body.name.trim(), body.slug.toLowerCase(), body.strategy, entryDomain, countries, now, now);
       const groupIdValue = Number(group.lastInsertRowid);
       const insertTarget = db.prepare(`
         INSERT INTO rotation_targets (group_id, url, label, priority, enabled, created_at, updated_at)
@@ -163,6 +174,7 @@ manage.patch('/:groupId', (req, res) => {
   const body = UpdateRotationGroupBody.parse(req.body);
   const fields = [];
   const values = [];
+  if (body.monitoringCountries !== undefined) { fields.push('monitoring_countries = ?'); values.push(selectedCountries(body.monitoringCountries)); }
   if (body.entryDomain !== undefined) { fields.push('entry_domain = ?'); values.push(normalizeEntryDomain(body.entryDomain)); }
   if (body.name !== undefined) { fields.push('name = ?'); values.push(body.name.trim()); }
   if (body.strategy !== undefined) { fields.push('strategy = ?'); values.push(body.strategy); }

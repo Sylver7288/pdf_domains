@@ -5,9 +5,15 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { RotationGroupUpdateMonitoringCountriesItem } from './rotationGroupUpdateMonitoringCountriesItem';
 import type { RotationStrategy } from './rotationStrategy';
 
 export interface RotationGroupUpdate {
+  /**
+     * @minItems 1
+     * @maxItems 4
+     */
+  monitoringCountries?: RotationGroupUpdateMonitoringCountriesItem[];
   /**
      * @maxLength 253
      * @nullable

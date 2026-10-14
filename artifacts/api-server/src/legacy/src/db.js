@@ -259,6 +259,11 @@ if (!db.prepare('PRAGMA table_info(rotation_groups)').all().some((c) => c.name =
   db.exec('ALTER TABLE rotation_groups ADD COLUMN entry_domain TEXT');
 }
 
+// Older groups have no selected countries; never silently choose locations for an owner.
+if (!db.prepare('PRAGMA table_info(rotation_groups)').all().some((c) => c.name === 'monitoring_countries')) {
+  db.exec("ALTER TABLE rotation_groups ADD COLUMN monitoring_countries TEXT NOT NULL DEFAULT '[]'");
+}
+
 if (!db.prepare('PRAGMA table_info(rotation_targets)').all().some((c) => c.name === 'destination_version')) {
   db.exec('ALTER TABLE rotation_targets ADD COLUMN destination_version INTEGER NOT NULL DEFAULT 0');
 }

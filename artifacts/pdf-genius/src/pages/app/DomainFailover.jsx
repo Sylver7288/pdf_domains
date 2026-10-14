@@ -30,6 +30,30 @@ const ago = (value) => {
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 };
 const errorMessage = (error, fallback) => error?.message || fallback;
+const MONITORING_COUNTRIES = [
+  { code: 'IN', name: 'India' },
+  { code: 'ID', name: 'Indonesia' },
+  { code: 'VN', name: 'Vietnam' },
+  { code: 'MY', name: 'Malaysia' },
+];
+const COUNTRY_CODES = MONITORING_COUNTRIES.map((c) => c.code);
+const countryNames = (codes) => (codes || []).map((code) => MONITORING_COUNTRIES.find((c) => c.code === code)?.name || code);
+const COUNTRY_REQUIRED_MESSAGE = 'Select at least one monitoring country (India, Indonesia, Vietnam or Malaysia) to save this group.';
+const REGIONAL_NOT_CONNECTED = 'Country selection is saved, but regional block detection is not connected yet. Current checks only measure whether destination servers respond; they do not test access from the selected countries or ISPs.';
+
+function CountryPicker({ idPrefix, value, onChange, invalid }) {
+  const toggle = (code) => onChange(value.includes(code) ? value.filter((c) => c !== code) : COUNTRY_CODES.filter((c) => c === code || value.includes(c)));
+  return <fieldset className="field failover-country-fieldset" aria-describedby={`${idPrefix}-help`} aria-invalid={invalid || undefined} aria-required="true">
+    <legend className="label">Monitoring countries (required)</legend>
+    <div className="failover-country-options">
+      {MONITORING_COUNTRIES.map((country) => <label key={country.code} className={value.includes(country.code) ? 'failover-country-option chosen' : 'failover-country-option'}>
+        <input type="checkbox" data-testid={`checkbox-country-${country.code}`} checked={value.includes(country.code)} onChange={() => toggle(country.code)} />
+        <span>{country.name}</span><small>{country.code}</small>
+      </label>)}
+    </div>
+    <p id={`${idPrefix}-help`} className="muted small">Choose at least one. {REGIONAL_NOT_CONNECTED}</p>
+  </fieldset>;
+}
 
 function HealthPill({ health, enabled = true }) {
   const text = !enabled ? 'Paused' : health || 'unknown';
@@ -50,6 +74,7 @@ function GroupForm({ onClose }) {
   const [slug, setSlug] = useState('');
   const [strategy, setStrategy] = useState('priority');
   const [entryDomain, setEntryDomain] = useState('');
+  const [countries, setCountries] = useState([]);
   const [targets, setTargets] = useState([{ url: '', label: 'Primary', priority: 1 }, { url: '', label: 'Backup', priority: 2 }]);
   const [formError, setFormError] = useState('');
   const updateTarget = (index, key, value) => setTargets((old) => old.map((target, i) => i === index ? { ...target, [key]: value } : target));
@@ -61,7 +86,11 @@ function GroupForm({ onClose }) {
       setFormError('Each destination must start with http:// or https://.');
       return;
     }
-    create.mutate({ data: { name: name.trim(), slug: slug.trim(), strategy, entryDomain: entryDomain.trim() || null, targets: targets.map((t, i) => ({ ...t, url: t.url.trim(), priority: i + 1 })) } }, {
+    if (countries.length === 0) {
+      setFormError(COUNTRY_REQUIRED_MESSAGE);
+      return;
+    }
+    create.mutate({ data: { name: name.trim(), slug: slug.trim(), strategy, entryDomain: entryDomain.trim() || null, monitoringCountries: countries, targets: targets.map((t, i) => ({ ...t, url: t.url.trim(), priority: i + 1 })) } }, {
       onSuccess: async (result) => {
         await Promise.all([
           client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }),
@@ -82,6 +111,7 @@ function GroupForm({ onClose }) {
           <Field label="Group name" htmlFor="rotation-name"><input id="rotation-name" className="input" required maxLength={100} value={name} onChange={(e) => { setName(e.target.value); setSlug(autoSlug(e.target.value)); }} placeholder="Customer portal" /></Field>
           <Field label="Public link slug" htmlFor="rotation-slug" help="Lowercase letters, numbers, and hyphens."><div className="failover-slug-field"><span>{window.location.host}/r/</span><input id="rotation-slug" value={slug} onChange={(e) => setSlug(autoSlug(e.target.value))} required minLength={3} maxLength={48} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></div></Field>
           <Field label="Entry domain (optional)" htmlFor="rotation-entry-domain" help="Saved for later setup only. Saving does not connect DNS or activate routing; publishing, domain ownership verification and hosting/DNS setup are needed later."><input id="rotation-entry-domain" data-testid="input-entry-domain" className="input" maxLength={253} value={entryDomain} onChange={(e) => setEntryDomain(e.target.value)} placeholder="go.example.com" /></Field>
+          <CountryPicker idPrefix="create-countries" value={countries} onChange={setCountries} invalid={formError === COUNTRY_REQUIRED_MESSAGE} />
           <div className="field"><span className="label">Routing strategy</span><div className="failover-strategies">
             <button type="button" className={strategy === 'priority' ? 'strategy-option chosen' : 'strategy-option'} aria-pressed={strategy === 'priority'} onClick={() => setStrategy('priority')}><strong>Priority</strong><small>Use destinations in the order listed.</small></button>
             <button type="button" className={strategy === 'round_robin' ? 'strategy-option chosen' : 'strategy-option'} aria-pressed={strategy === 'round_robin'} onClick={() => setStrategy('round_robin')}><strong>Round robin</strong><small>Rotate traffic across healthy destinations.</small></button>
@@ -152,20 +182,21 @@ function FailoverOverviewContent() {
     <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><span>Failover</span></div>
     <PageHead title="Domain failover" subtitle="Keep important links reachable. Route visitors to a healthy destination when another one is unavailable." actions={<button type="button" className="btn btn-primary" disabled={groupLimitReached} title={groupLimitReached ? `Your plan allows up to ${maxGroups} failover group${maxGroups === 1 ? '' : 's'}.` : undefined} onClick={() => setShowCreate(true)}><Plus size={17} /> Create failover group</button>} />
     <div className="failover-healthline"><span className={`health-indicator ${healthQuery.isError ? 'is-down' : healthQuery.data ? 'is-up' : ''}`} /><span>{healthQuery.isLoading ? 'Checking service status…' : healthQuery.isError ? 'Service status unavailable' : 'Failover service operational'}</span><span className="healthline-divider" />Independent of domain expiry monitoring</div>
+    <p className="failover-reachability-notice small" data-testid="text-reachability-notice"><CircleAlert size={14} /> Health checks measure server availability only. “Healthy” means a destination server responded — not that it is accessible in your selected countries. Regional block detection is not connected.</p>
     {error && <Alert kind="danger" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => { summaryQuery.refetch(); groupsQuery.refetch(); }}>Try again</button>}>{errorMessage(error, 'Failover data could not be loaded.')}</Alert>}
     {groupLimitReached && <p className="muted small">Your plan allows up to {maxGroups} failover group{maxGroups === 1 ? '' : 's'}. Delete an existing group or upgrade your plan to add another.</p>}
     {!error && summary && <div className="failover-metrics" aria-label="Failover summary">
       <Metric label="Groups" value={summary.groupCount} note={`${summary.enabledGroupCount} enabled`} />
-      <Metric label="Healthy destinations" value={summary.healthyTargetCount} note="Across your groups" tone="metric-good" />
-      <Metric label="Unhealthy destinations" value={summary.unhealthyTargetCount} note="Review destinations" tone={summary.unhealthyTargetCount ? 'metric-warn' : ''} />
-      <Metric label="Checks today" value={summary.checksToday} note="Availability checks" />
+      <Metric label="Servers available" value={summary.healthyTargetCount} note="Across your groups" tone="metric-good" />
+      <Metric label="Servers unavailable" value={summary.unhealthyTargetCount} note="Review destinations" tone={summary.unhealthyTargetCount ? 'metric-warn' : ''} />
+      <Metric label="Checks today" value={summary.checksToday} note="Server availability checks" />
     </div>}
     <section className="card failover-section">
       <div className="card-head failover-section-head"><div><span className="failover-kicker">Your routes</span><h2>Failover groups <span className="faint">({groups.length})</span></h2></div><span className="failover-section-aside"><ShieldCheck size={16} /> Account-owned</span></div>
       {groupsQuery.isError && !summary ? <div className="failover-inline-error">Groups couldn’t be loaded. <button type="button" onClick={() => groupsQuery.refetch()}>Retry</button></div> : groups.length === 0 ? <Empty icon={Globe2} title="No failover groups yet" action={<button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}><Plus size={15} /> Create your first group</button>}>A failover group gives you one public link and multiple destinations. If a destination becomes unhealthy, visitors can be routed to another.</Empty> : <div className="failover-groups">
         {groups.map((group, index) => <article className="failover-group-row" key={group.id} data-testid={`card-failover-group-${group.id}`}>
           <div className="group-ordinal">{String(index + 1).padStart(2, '0')}</div>
-          <div className="group-overview"><div className="group-title-line"><Link className="group-title" to={`/domains/failover/${group.id}`}>{group.name}<ChevronRight size={16} /></Link><HealthPill enabled={group.enabled} health={group.healthyTargetCount === group.targetCount && group.targetCount ? 'healthy' : group.healthyTargetCount ? 'unknown' : 'unhealthy'} /></div><div className="group-meta"><span><Link2 size={13} /> /r/{group.slug}</span><span><SlidersHorizontal size={13} /> {group.strategy === 'priority' ? 'Priority' : 'Round robin'}</span><span><Activity size={13} /> {group.healthyTargetCount}/{group.targetCount} healthy</span></div></div>
+          <div className="group-overview"><div className="group-title-line"><Link className="group-title" to={`/domains/failover/${group.id}`}>{group.name}<ChevronRight size={16} /></Link><HealthPill enabled={group.enabled} health={group.healthyTargetCount === group.targetCount && group.targetCount ? 'healthy' : group.healthyTargetCount ? 'unknown' : 'unhealthy'} /></div><div className="group-meta"><span><Link2 size={13} /> /r/{group.slug}</span><span><SlidersHorizontal size={13} /> {group.strategy === 'priority' ? 'Priority' : 'Round robin'}</span><span><Activity size={13} /> {group.healthyTargetCount}/{group.targetCount} servers available</span></div></div>
           <div className="group-last-check"><span>Last checked</span><strong>{ago(group.lastCheckedAt)}</strong></div>
           <div className="group-row-actions"><Link to={`/domains/failover/${group.id}`} className="btn btn-secondary btn-sm">Manage</Link><button type="button" className="btn btn-ghost btn-icon" title={`Delete ${group.name}`} aria-label={`Delete ${group.name}`} onClick={() => setDeleting(group)}><Trash2 size={16} /></button></div>
         </article>)}
@@ -214,10 +245,13 @@ function GroupSettings({ group, onClose }) {
   const [name, setName] = useState(group.name);
   const [strategy, setStrategy] = useState(group.strategy);
   const [entryDomain, setEntryDomain] = useState(group.entryDomain || '');
+  const [countries, setCountries] = useState(() => COUNTRY_CODES.filter((c) => (group.monitoringCountries || []).includes(c)));
   const [formError, setFormError] = useState('');
   const submit = (e) => {
     e.preventDefault();
-    update.mutate({ groupId: group.id, data: { name: name.trim(), strategy, entryDomain: entryDomain.trim() || null } }, {
+    setFormError('');
+    if (countries.length === 0) return setFormError(COUNTRY_REQUIRED_MESSAGE);
+    update.mutate({ groupId: group.id, data: { name: name.trim(), strategy, entryDomain: entryDomain.trim() || null, monitoringCountries: countries } }, {
       onSuccess: async () => {
         await Promise.all([client.invalidateQueries({ queryKey: getGetRotationGroupQueryKey(group.id) }), client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() })]);
         toast.success('Group settings saved.');
@@ -228,7 +262,7 @@ function GroupSettings({ group, onClose }) {
   };
   return <div className="failover-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !update.isPending) onClose(); }}><section className="failover-modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="group-settings-title">
     <div className="failover-modal-head"><div><span className="failover-kicker">Configuration</span><h2 id="group-settings-title">Group settings</h2></div><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={19} /></button></div>
-    <form className="failover-form" onSubmit={submit}><Field label="Group name" htmlFor="group-settings-name"><input id="group-settings-name" className="input" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field><div className="field"><span className="label">Routing strategy</span><select className="select" value={strategy} onChange={(e) => setStrategy(e.target.value)}><option value="priority">Priority — prefer destinations in order</option><option value="round_robin">Round robin — rotate healthy destinations</option></select></div><Field label="Entry domain (optional)" htmlFor="group-settings-entry-domain" help="Saved for later setup only. Saving does not connect DNS or activate routing; publishing, domain ownership verification and hosting/DNS setup are needed later."><input id="group-settings-entry-domain" data-testid="input-settings-entry-domain" className="input" maxLength={253} value={entryDomain} onChange={(e) => setEntryDomain(e.target.value)} placeholder="go.example.com" /></Field><p className="failover-readonly-slug"><Link2 size={14} /> Public slug can’t be changed: <code>{group.slug}</code></p>{formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}<div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={update.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={update.isPending}>{update.isPending && <span className="spinner" />} Save changes</button></div></form>
+    <form className="failover-form" onSubmit={submit}><Field label="Group name" htmlFor="group-settings-name"><input id="group-settings-name" className="input" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field><div className="field"><span className="label">Routing strategy</span><select className="select" value={strategy} onChange={(e) => setStrategy(e.target.value)}><option value="priority">Priority — prefer destinations in order</option><option value="round_robin">Round robin — rotate healthy destinations</option></select></div><Field label="Entry domain (optional)" htmlFor="group-settings-entry-domain" help="Saved for later setup only. Saving does not connect DNS or activate routing; publishing, domain ownership verification and hosting/DNS setup are needed later."><input id="group-settings-entry-domain" data-testid="input-settings-entry-domain" className="input" maxLength={253} value={entryDomain} onChange={(e) => setEntryDomain(e.target.value)} placeholder="go.example.com" /></Field><CountryPicker idPrefix="settings-countries" value={countries} onChange={setCountries} invalid={formError === COUNTRY_REQUIRED_MESSAGE} /><p className="failover-readonly-slug"><Link2 size={14} /> Public slug can’t be changed: <code>{group.slug}</code></p>{formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}<div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={update.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={update.isPending}>{update.isPending && <span className="spinner" />} Save changes</button></div></form>
   </section></div>;
 }
 
@@ -274,7 +308,7 @@ function FailoverGroupDetailContent() {
     client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() }),
   ]);
   const toggleGroup = () => updateGroup.mutate({ groupId, data: { enabled: !group.enabled } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`Group ${group.enabled ? 'paused' : 'enabled'}.`); }, onError: (err) => toast.error(errorMessage(err, 'Could not update group.')) });
-  const runCheck = () => check.mutate({ groupId }, { onSuccess: async (result) => { await invalidateDetail(); toast.success(`Checked ${result.checkedCount} destination${result.checkedCount === 1 ? '' : 's'}; ${result.healthyCount} healthy.`); }, onError: (err) => toast.error(errorMessage(err, 'Health check failed.')) });
+  const runCheck = () => check.mutate({ groupId }, { onSuccess: async (result) => { await invalidateDetail(); toast.success(`Checked ${result.checkedCount} destination server${result.checkedCount === 1 ? '' : 's'}; ${result.healthyCount} responding.`); }, onError: (err) => toast.error(errorMessage(err, 'Health check failed.')) });
   const add = (e) => {
     e.preventDefault();
     setTargetFormError('');
@@ -304,8 +338,8 @@ function FailoverGroupDetailContent() {
   return <div className="page failover-page">
     <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><Link to="/domains/failover">Failover</Link><ChevronRight size={14} /><span>{group.name}</span></div>
     <div className="failover-detail-head">
-       <div><Link className="failover-back-link" to="/domains/failover"><ArrowLeft size={15} /> All groups</Link><div className="failover-detail-title"><div><span className="failover-kicker">Failover group</span><h1>{group.name}</h1></div><HealthPill enabled={group.enabled} health={group.healthyTargetCount ? 'healthy' : 'unhealthy'} /></div><div className="failover-meta-line"><span><SlidersHorizontal size={14} />{group.strategy === 'priority' ? 'Priority routing' : 'Round robin'}</span><span><Activity size={14} />{group.healthyTargetCount} of {group.targetCount} healthy</span><span><Clock3 size={14} />Checked {ago(group.lastCheckedAt).toLowerCase()}</span><span><RefreshCw size={14} />Auto-check every {checkIntervalMinutes}m</span></div></div>
-      <div className="failover-detail-actions"><button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>Settings</button><button type="button" className={`btn ${group.enabled ? 'btn-secondary' : 'btn-primary'}`} disabled={updateGroup.isPending} onClick={toggleGroup}>{updateGroup.isPending ? <span className="spinner" /> : null}{group.enabled ? 'Pause group' : 'Enable group'}</button><button type="button" className="btn btn-primary" onClick={runCheck} disabled={check.isPending}>{check.isPending ? <LoaderCircle size={16} className="failover-rotate" /> : <RefreshCw size={16} />} Check now</button></div>
+       <div><Link className="failover-back-link" to="/domains/failover"><ArrowLeft size={15} /> All groups</Link><div className="failover-detail-title"><div><span className="failover-kicker">Failover group</span><h1>{group.name}</h1></div><HealthPill enabled={group.enabled} health={group.healthyTargetCount ? 'healthy' : 'unhealthy'} /></div><div className="failover-meta-line"><span><SlidersHorizontal size={14} />{group.strategy === 'priority' ? 'Priority routing' : 'Round robin'}</span><span><Activity size={14} />{group.healthyTargetCount} of {group.targetCount} servers available</span><span><Clock3 size={14} />Checked {ago(group.lastCheckedAt).toLowerCase()}</span><span><RefreshCw size={14} />Auto-check every {checkIntervalMinutes}m</span></div></div>
+      <div className="failover-detail-actions"><button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>Settings</button><button type="button" className={`btn ${group.enabled ? 'btn-secondary' : 'btn-primary'}`} disabled={updateGroup.isPending} onClick={toggleGroup}>{updateGroup.isPending ? <span className="spinner" /> : null}{group.enabled ? 'Pause group' : 'Enable group'}</button><button type="button" className="btn btn-primary" onClick={runCheck} disabled={check.isPending}>{check.isPending ? <LoaderCircle size={16} className="failover-rotate" /> : <RefreshCw size={16} />} Check server availability</button></div>
     </div>
     <div className="failover-detail-grid">
       <section className="card failover-targets-card"><div className="card-head failover-section-head"><div><span className="failover-kicker">Routing order</span><h2>Destinations <span className="faint">({targets.length})</span></h2></div><button type="button" className="btn btn-secondary btn-sm" title={targets.length >= maxTargets ? `Your plan allows up to ${maxTargets} destinations in this group.` : undefined} onClick={() => { setTargetFormError(''); setAddOpen((v) => !v); }} disabled={targets.length >= maxTargets}><Plus size={15} /> Add destination</button></div>
@@ -319,8 +353,9 @@ function FailoverGroupDetailContent() {
       </section>
       <aside className="failover-side-stack">
         <section className="card failover-share-card"><span className="failover-kicker">Public failover link</span><h3>Share this route</h3><p>Visitors are sent to an enabled destination that has passed its latest health check.</p><div className="failover-copy-field"><Link2 size={15} /><input readOnly value={publicHref} aria-label="Public failover link" /><button type="button" onClick={copyLink} aria-label="Copy public link"><Copy size={15} /></button></div><a href={publicHref} target="_blank" rel="noreferrer" className="failover-open-link">Open public link <ExternalLink size={13} /></a></section>
-        <section className="card failover-check-card"><div className="card-head"><h3>Recent checks</h3><span className="check-count">{latestChecks.length}</span></div>{checksQuery.isError && <div className="failover-inline-error">Couldn’t load check history. <button type="button" onClick={() => checksQuery.refetch()}>Retry</button></div>}{checksQuery.isLoading ? <div className="failover-check-loading"><div /><div /><div /></div> : latestChecks.length ? <div className="failover-check-list">{latestChecks.slice(0, 8).map((item) => <div className="failover-check-entry" key={item.id}><span className={`check-dot check-${item.health}`} /><div className="check-entry-main"><strong>{item.targetUrl}</strong><span>{ago(item.checkedAt)}{item.httpStatus ? ` · HTTP ${item.httpStatus}` : ''}{item.responseTimeMs != null ? ` · ${item.responseTimeMs} ms` : ''}</span>{item.error && <small>{item.error}</small>}</div><span className={`check-health-label check-${item.health}`}>{item.health}</span></div>)}</div> : <div className="failover-check-empty"><Activity size={18} /><span>No health checks yet</span><small>Run a check to see destination availability here.</small></div>}</section>
+        <section className="card failover-check-card"><div className="card-head"><h3>Recent server availability checks</h3><span className="check-count">{latestChecks.length}</span></div><p className="failover-reachability-notice small"><CircleAlert size={14} /> These checks test whether each server responds. They do not test access from selected countries or ISPs.</p>{checksQuery.isError && <div className="failover-inline-error">Couldn’t load check history. <button type="button" onClick={() => checksQuery.refetch()}>Retry</button></div>}{checksQuery.isLoading ? <div className="failover-check-loading"><div /><div /><div /></div> : latestChecks.length ? <div className="failover-check-list">{latestChecks.slice(0, 8).map((item) => <div className="failover-check-entry" key={item.id}><span className={`check-dot check-${item.health}`} /><div className="check-entry-main"><strong>{item.targetUrl}</strong><span>{ago(item.checkedAt)}{item.httpStatus ? ` · HTTP ${item.httpStatus}` : ''}{item.responseTimeMs != null ? ` · ${item.responseTimeMs} ms` : ''}</span>{item.error && <small>{item.error}</small>}</div><span className={`check-health-label check-${item.health}`}>{item.health}</span></div>)}</div> : <div className="failover-check-empty"><Activity size={18} /><span>No server availability checks yet</span><small>Run a check to see whether destination servers respond.</small></div>}</section>
         <button type="button" className="failover-delete-group" onClick={() => setConfirmDeleteGroup(true)}><Trash2 size={15} /> Delete this group</button>
+        <section className="card failover-share-card" data-testid="card-monitoring-countries"><span className="failover-kicker">Monitoring countries</span><h3>Saved, detection not connected</h3><div className="failover-copy-field"><Globe2 size={15} /><span data-testid="text-monitoring-countries">{group.monitoringCountries?.length ? countryNames(group.monitoringCountries).join(', ') : 'No countries selected'}</span></div><p className="muted small">{REGIONAL_NOT_CONNECTED}{!group.monitoringCountries?.length && ' Open Settings to choose at least one country.'}</p></section>
         <section className="card failover-share-card" data-testid="card-entry-domain"><span className="failover-kicker">Entry domain</span><h3>Saved for later setup, not connected</h3><div className="failover-copy-field"><Globe2 size={15} /><span data-testid="text-entry-domain">{group.entryDomain || 'Not configured'}</span></div><p className="muted small">This hostname is only saved. It does not connect DNS or activate routing. Publishing, domain ownership verification and hosting/DNS setup are needed later. Your public /r link above is unchanged.</p></section>
       </aside>
     </div>

@@ -15,6 +15,12 @@ Domain rotation is supposed to switch automatically when a domain is blocked by 
 
 **How to apply:** treat automatic network-block detection and switching as the product requirement. Scope the target countries/networks and use measurements representative of those networks; server reachability alone does not establish visitor availability. Distinguish destination failover from an entry domain that is itself unreachable.
 
+The target countries are India, Indonesia, Vietnam and Malaysia, and countries must be selectable.
+
+**Why:** the user named these four countries and said “make it country have to be selected.”
+
+**How to apply:** provide explicit per-group country selection rather than assuming one global location. Do not present saved country preferences as active regional detection without real regional measurements.
+
 Domain failover must not be available to Free-plan accounts. The demo is for previewing the Pro feature, not evidence that Free users should have access.
 
 **Why:** the user explicitly corrected the Free-plan entitlement: “free plan should not have access.”

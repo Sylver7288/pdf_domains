@@ -27,6 +27,7 @@ export const GetRotationSummaryResponse = zod.object({
   "unhealthyTargetCount": zod.number().int(),
   "checksToday": zod.number().int(),
   "groups": zod.array(zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
@@ -57,6 +58,7 @@ export const GetRotationSummaryResponse = zod.object({
  * @summary List the current account's failover groups
  */
 export const ListRotationGroupsResponseItem = zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
@@ -76,6 +78,8 @@ export const ListRotationGroupsResponse = zod.array(ListRotationGroupsResponseIt
 /**
  * @summary Create a failover group with at least two targets
  */
+export const createRotationGroupBodyMonitoringCountriesMax = 4;
+
 export const createRotationGroupBodyEntryDomainMax = 253;
 
 export const createRotationGroupBodyNameMax = 100;
@@ -97,6 +101,7 @@ export const createRotationGroupBodyTargetsMax = 20;
 
 
 export const CreateRotationGroupBody = zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).min(1).max(createRotationGroupBodyMonitoringCountriesMax),
   "entryDomain": zod.string().max(createRotationGroupBodyEntryDomainMax).nullish(),
   "name": zod.string().min(1).max(createRotationGroupBodyNameMax),
   "slug": zod.string().min(createRotationGroupBodySlugMin).max(createRotationGroupBodySlugMax).regex(createRotationGroupBodySlugRegExp),
@@ -111,6 +116,7 @@ export const CreateRotationGroupBody = zod.object({
 
 export const CreateRotationGroupResponse = zod.object({
   "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
@@ -161,6 +167,7 @@ export const GetRotationGroupParams = zod.object({
 
 export const GetRotationGroupResponse = zod.object({
   "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
@@ -209,6 +216,8 @@ export const UpdateRotationGroupParams = zod.object({
   "groupId": zod.coerce.number().int().min(1)
 })
 
+export const updateRotationGroupBodyMonitoringCountriesMax = 4;
+
 export const updateRotationGroupBodyEntryDomainMax = 253;
 
 export const updateRotationGroupBodyNameMax = 100;
@@ -216,6 +225,7 @@ export const updateRotationGroupBodyNameMax = 100;
 
 
 export const UpdateRotationGroupBody = zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).min(1).max(updateRotationGroupBodyMonitoringCountriesMax).optional(),
   "entryDomain": zod.string().max(updateRotationGroupBodyEntryDomainMax).nullish(),
   "name": zod.string().min(1).max(updateRotationGroupBodyNameMax).optional(),
   "strategy": zod.enum(['round_robin', 'priority']).optional(),
@@ -224,6 +234,7 @@ export const UpdateRotationGroupBody = zod.object({
 
 export const UpdateRotationGroupResponse = zod.object({
   "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
@@ -302,6 +313,7 @@ export const AddRotationTargetBody = zod.object({
 
 export const AddRotationTargetResponse = zod.object({
   "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
@@ -369,6 +381,7 @@ export const UpdateRotationTargetBody = zod.object({
 
 export const UpdateRotationTargetResponse = zod.object({
   "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
   "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),

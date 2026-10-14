@@ -26,7 +26,19 @@ export const RotationStrategy = {
   priority: 'priority',
 } as const;
 
+export type RotationGroupMonitoringCountriesItem = typeof RotationGroupMonitoringCountriesItem[keyof typeof RotationGroupMonitoringCountriesItem];
+
+
+export const RotationGroupMonitoringCountriesItem = {
+  IN: 'IN',
+  ID: 'ID',
+  VN: 'VN',
+  MY: 'MY',
+} as const;
+
 export interface RotationGroup {
+  /** Selected countries for regional monitoring setup; selection alone does not activate regional checks. */
+  monitoringCountries: RotationGroupMonitoringCountriesItem[];
   /**
      * Optional entry hostname saved for later setup, not a live domain connection.
      * @nullable
@@ -120,7 +132,22 @@ export interface RotationTargetUpdate {
   enabled?: boolean;
 }
 
+export type RotationGroupInputMonitoringCountriesItem = typeof RotationGroupInputMonitoringCountriesItem[keyof typeof RotationGroupInputMonitoringCountriesItem];
+
+
+export const RotationGroupInputMonitoringCountriesItem = {
+  IN: 'IN',
+  ID: 'ID',
+  VN: 'VN',
+  MY: 'MY',
+} as const;
+
 export interface RotationGroupInput {
+  /**
+     * @minItems 1
+     * @maxItems 4
+     */
+  monitoringCountries: RotationGroupInputMonitoringCountriesItem[];
   /**
      * @maxLength 253
      * @nullable
@@ -145,7 +172,22 @@ export interface RotationGroupInput {
   targets: RotationTargetInput[];
 }
 
+export type RotationGroupUpdateMonitoringCountriesItem = typeof RotationGroupUpdateMonitoringCountriesItem[keyof typeof RotationGroupUpdateMonitoringCountriesItem];
+
+
+export const RotationGroupUpdateMonitoringCountriesItem = {
+  IN: 'IN',
+  ID: 'ID',
+  VN: 'VN',
+  MY: 'MY',
+} as const;
+
 export interface RotationGroupUpdate {
+  /**
+     * @minItems 1
+     * @maxItems 4
+     */
+  monitoringCountries?: RotationGroupUpdateMonitoringCountriesItem[];
   /**
      * @maxLength 253
      * @nullable

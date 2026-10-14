@@ -186,6 +186,7 @@ export async function api(method, pathname, { actor, body, headers = {}, cookie 
 
 export function groupBody(slug = 'test-link', count = 2) {
   return {
+    monitoringCountries: ['IN'],
     name: 'Test failover',
     slug,
     strategy: 'priority',

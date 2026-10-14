@@ -5,9 +5,12 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { RotationGroupMonitoringCountriesItem } from './rotationGroupMonitoringCountriesItem';
 import type { RotationStrategy } from './rotationStrategy';
 
 export interface RotationGroup {
+  /** Selected countries for regional monitoring setup; selection alone does not activate regional checks. */
+  monitoringCountries: RotationGroupMonitoringCountriesItem[];
   /**
      * Optional entry hostname saved for later setup, not a live domain connection.
      * @nullable

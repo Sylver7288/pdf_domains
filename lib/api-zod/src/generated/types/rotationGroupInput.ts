@@ -5,10 +5,16 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { RotationGroupInputMonitoringCountriesItem } from './rotationGroupInputMonitoringCountriesItem';
 import type { RotationStrategy } from './rotationStrategy';
 import type { RotationTargetInput } from './rotationTargetInput';
 
 export interface RotationGroupInput {
+  /**
+     * @minItems 1
+     * @maxItems 4
+     */
+  monitoringCountries: RotationGroupInputMonitoringCountriesItem[];
   /**
      * @maxLength 253
      * @nullable

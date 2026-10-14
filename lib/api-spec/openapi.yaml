@@ -266,6 +266,12 @@ components:
     RotationGroup:
       type: object
       properties:
+        monitoringCountries:
+          type: array
+          description: Selected countries for regional monitoring setup; selection alone does not activate regional checks.
+          items:
+            type: string
+            enum: [IN, ID, VN, MY]
         entryDomain:
           type: ["string", "null"]
           description: Optional entry hostname saved for later setup, not a live domain connection.
@@ -295,6 +301,7 @@ components:
           type: string
           format: date-time
       required:
+        - monitoringCountries
         - id
         - name
         - slug
@@ -451,6 +458,14 @@ components:
     RotationGroupInput:
       type: object
       properties:
+        monitoringCountries:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          items:
+            type: string
+            enum: [IN, ID, VN, MY]
         entryDomain:
           type: ["string", "null"]
           maxLength: 253
@@ -471,10 +486,18 @@ components:
           maxItems: 20
           items:
             $ref: "#/components/schemas/RotationTargetInput"
-      required: [name, slug, strategy, targets]
+      required: [name, slug, strategy, targets, monitoringCountries]
     RotationGroupUpdate:
       type: object
       properties:
+        monitoringCountries:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          items:
+            type: string
+            enum: [IN, ID, VN, MY]
         entryDomain:
           type: ["string", "null"]
           maxLength: 253
