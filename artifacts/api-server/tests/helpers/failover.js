@@ -158,7 +158,7 @@ export function deferredResponse(hostname) {
   return { reached, release };
 }
 
-export function user({ plan = 'free', role = 'user', verified = true } = {}) {
+export function user({ plan = 'pro', role = 'user', verified = true } = {}) {
   const id = Number(db.prepare(`
     INSERT INTO users (name, email, password_hash, plan, role, email_verified, created_at)
     VALUES ('Test User', ?, 'unused-test-hash', ?, ?, ?, ?)

@@ -30,6 +30,7 @@ import { rotationCheckLimiter, rotationResolveLimiter } from '../middleware/secu
 import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../lib/errors.js';
 import { db } from '../db.js';
 import {
+  assertFailoverAccess,
   checkRotationGroup,
   getRotationDetail,
   getRotationSummary,
@@ -50,6 +51,10 @@ rotationsRouter.get('/r/:slug', rotationResolveLimiter, (req, res) => {
 
 const manage = express.Router();
 manage.use(requireAuth);
+manage.use((req, res, next) => {
+  assertFailoverAccess(req.user);
+  next();
+});
 rotationsRouter.use('/rotation-groups', manage);
 
 function groupId(req, schema = GetRotationGroupParams) {

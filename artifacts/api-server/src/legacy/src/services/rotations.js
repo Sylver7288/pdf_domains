@@ -5,11 +5,17 @@ import { isIP } from 'node:net';
 import pino from 'pino';
 import { db } from '../db.js';
 import { config, emailEnabled } from '../config.js';
-import { limitsFor } from '../plans.js';
+import { hasFailoverAccess, limitsFor } from '../plans.js';
 import { getAlertSettings } from './domains.js';
 import { sendMail } from './mailer.js';
 import { escapeTelegram, sendTelegram } from './telegram.js';
-import { badRequest, notFound } from '../lib/errors.js';
+import { ApiError, badRequest, notFound } from '../lib/errors.js';
+
+export function assertFailoverAccess(user) {
+  if (!hasFailoverAccess(user)) {
+    throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Domain failover is available on the Pro plan.');
+  }
+}
 
 const logger = pino();
 const CHECK_TIMEOUT_MS = 4500;
@@ -306,6 +312,7 @@ async function notifyTransitions(group, userId, transitions, activeTargetId) {
 
 export async function checkRotationGroup(groupId, userId, { notify = true } = {}) {
   const initialGroup = getRotationGroup(groupId, userId);
+  assertFailoverAccess(db.prepare('SELECT plan, role FROM users WHERE id = ?').get(userId));
   const targetRows = db.prepare(
     'SELECT * FROM rotation_targets WHERE group_id = ? AND enabled = 1 ORDER BY priority, id',
   ).all(groupId);
@@ -318,6 +325,7 @@ export async function checkRotationGroup(groupId, userId, { notify = true } = {}
   let activeTargetId = null;
 
   db.transaction(() => {
+    assertFailoverAccess(db.prepare('SELECT plan, role FROM users WHERE id = ?').get(userId));
     for (const { target, result } of results) {
       const current = db.prepare('SELECT * FROM rotation_targets WHERE id = ? AND group_id = ?').get(target.id, groupId);
       // Network results belong only to the enabled destination revision checked.
@@ -363,7 +371,7 @@ export async function runRotationMonitor({ now = Date.now() } = {}) {
       SELECT g.id, g.user_id, g.last_checked_at, u.plan, u.role, u.status
       FROM rotation_groups g
       JOIN users u ON u.id = g.user_id
-      WHERE g.enabled = 1 AND u.status = 'active'
+      WHERE g.enabled = 1 AND u.status = 'active' AND (u.plan = 'pro' OR u.role = 'admin')
       ORDER BY g.last_checked_at IS NOT NULL, g.last_checked_at, g.id
       LIMIT 200
     `).all();
@@ -390,7 +398,7 @@ export function resolveRotationLink(slug) {
     const group = db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE AND enabled = 1').get(slug);
     if (!group) return null;
     const owner = db.prepare('SELECT plan, role, status FROM users WHERE id = ?').get(group.user_id);
-    if (!owner || owner.status !== 'active' || group.last_checked_at == null) return null;
+    if (!hasFailoverAccess(owner) || owner.status !== 'active' || group.last_checked_at == null) return null;
     const checkInterval = owner.role === 'admin' ? 5 : limitsFor(owner.plan).failoverCheckIntervalMinutes;
     if (Date.now() - Number(group.last_checked_at) > checkInterval * MINUTE * 2) return null;
     const targets = db.prepare(`

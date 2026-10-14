@@ -66,7 +66,7 @@ ingress that appends or overwrites the actual client address; it does not itself
 reject a direct peer's forwarded headers. Address-restricted trust is tested as
 a separate supported configuration, not asserted to be the production setting.
 
-Coverage includes authenticated management and ownership, Free-plan limits,
+Coverage includes authenticated management and ownership, Pro-only access and plan limits,
 target CRUD and invalidation, unsafe URL forms, private/reserved and mixed DNS
 answers, transport errors/timeouts, HEAD-to-GET fallback, public priority and
 round-robin resolution, stale/disabled/unhealthy groups, persisted private

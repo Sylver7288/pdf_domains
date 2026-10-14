@@ -175,9 +175,9 @@ test('public resolution returns JSON without authentication, prioritizes and rot
   assert.equal(db.prepare('SELECT active_target_id FROM rotation_groups WHERE id = ?').get(detail.group.id).active_target_id, first.id);
 });
 
-test('unknown, unhealthy, disabled, suspended-owner, and stale groups fail closed for both plans', async () => {
+test('unknown, unhealthy, disabled, suspended-owner, and stale Pro groups fail closed', async () => {
   assertError(await api('GET', '/r/missing-link'), 404, 'NOT_FOUND');
-  for (const [plan, maxAge] of [['free', 30 * 60000], ['pro', 10 * 60000]]) {
+  for (const [plan, maxAge] of [['pro', 10 * 60000]]) {
     const owner = user({ plan });
     const detail = await createGroup(owner, groupBody(`${plan}-link`));
     const endpoint = `/r/${detail.group.slug}`;
@@ -256,18 +256,21 @@ test('history is persisted newest-first, capped at 30, and summary is account-sc
   assert.deepEqual((await api('GET', '/rotation-groups/summary', { actor: stranger })).body.recentChecks, []);
 });
 
-test('scheduled checks respect plan cadence, disabled groups, and suspended owners', async () => {
+test('scheduled checks respect Pro cadence and skip downgraded, disabled, or suspended owners', async () => {
   const free = user();
   const pro = user({ plan: 'pro' });
   const freeGroup = await createGroup(free, groupBody('free-scheduled'));
   const proGroup = await createGroup(pro, groupBody('pro-scheduled'));
+  db.prepare("UPDATE users SET plan = 'free' WHERE id = ?").run(free.id);
   const now = Date.now();
   db.prepare('UPDATE rotation_groups SET last_checked_at = ?').run(now - 6 * 60000);
   assert.deepEqual(await runRotationMonitor({ now }), { checkedGroups: 1 });
   assert.equal(db.prepare('SELECT last_checked_at FROM rotation_groups WHERE id = ?').get(freeGroup.group.id).last_checked_at, now - 6 * 60000);
   assert.ok(db.prepare('SELECT last_checked_at FROM rotation_groups WHERE id = ?').get(proGroup.group.id).last_checked_at >= now);
   db.prepare('UPDATE rotation_groups SET last_checked_at = ?').run(now - 16 * 60000);
-  assert.deepEqual(await runRotationMonitor({ now }), { checkedGroups: 2 });
+  assert.deepEqual(await runRotationMonitor({ now }), { checkedGroups: 1 });
+  assertError(await api('GET', '/r/free-scheduled'), 404, 'NOT_FOUND');
+  await assert.rejects(checkRotationGroup(freeGroup.group.id, free.id), { code: 'FAILOVER_PRO_REQUIRED' });
   db.prepare('UPDATE rotation_groups SET last_checked_at = NULL, enabled = 0 WHERE id = ?').run(freeGroup.group.id);
   db.prepare('UPDATE rotation_groups SET last_checked_at = NULL WHERE id = ?').run(proGroup.group.id);
   db.prepare("UPDATE users SET status = 'suspended' WHERE id = ?").run(pro.id);

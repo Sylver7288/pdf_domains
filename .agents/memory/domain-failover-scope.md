@@ -9,6 +9,12 @@ Domain failover is an additional feature in the existing PDF Genius AI product, 
 
 **How to apply:** keep expiry monitoring separate from failover management; do not migrate the database as part of routine feature work.
 
+Domain failover must not be available to Free-plan accounts. The demo is for previewing the Pro feature, not evidence that Free users should have access.
+
+**Why:** the user explicitly corrected the Free-plan entitlement: “free plan should not have access.”
+
+**How to apply:** enforce Pro access in the UI, management API, public-link owner eligibility, and scheduled checks. Keep administrator access and use a Pro demo account for preview.
+
 The editable project was prepared as a clean copy without the original SQLite database or `.env`; the user approved removing the raw ZIP uploads. Existing accounts and data from those archives are intentionally not present.
 
 **Why:** the user selected a sanitized project copy and approved removing both raw uploads.

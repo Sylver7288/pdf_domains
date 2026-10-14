@@ -1,6 +1,8 @@
 import { getSettings } from './settings.js';
 import { MB } from './lib/util.js';
 
+export const hasFailoverAccess = (user) => Boolean(user && (user.role === 'admin' || user.plan === 'pro'));
+
 // The single source of truth for what each plan can do. A value of -1 means unlimited.
 export function limitsFor(plan) {
   const s = getSettings();
@@ -50,8 +52,8 @@ export function limitsFor(plan) {
     storageQuotaBytes: 300 * MB,
     maxImagePixels: 40_000_000,
     maxDomains: s.freeMaxDomains,
-    maxFailoverGroups: 1,
-    maxFailoverTargets: 2,
+    maxFailoverGroups: 0,
+    maxFailoverTargets: 0,
     failoverCheckIntervalMinutes: 15,
   };
 }
@@ -71,7 +73,6 @@ export function automaticFeatures() {
       'AES-256 password protection',
       'AI reads the first 60,000 characters of a document',
       ...(free.maxDomains ? [`Domain expiry alerts for up to ${free.maxDomains} domains`] : []),
-      `Domain failover for ${free.maxFailoverGroups} group with up to ${free.maxFailoverTargets} targets`,
     ],
     pro: [
       'Unlimited PDF operations',

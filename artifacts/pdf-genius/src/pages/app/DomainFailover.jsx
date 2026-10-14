@@ -99,7 +99,25 @@ function GroupForm({ onClose }) {
   );
 }
 
+function FailoverPlanGate({ children }) {
+  const { user } = useAuth();
+  useTitle('Domain failover');
+  if (user?.plan === 'pro' || user?.role === 'admin') return children;
+  return <div className="page failover-page">
+    <PageHead title="Domain failover" subtitle="A Pro feature for routing visitors to healthy destinations." />
+    <section className="card card-pad">
+      <h2>Domain failover requires Pro</h2>
+      <p className="muted mt-2">The Free plan does not include domain failover. Upgrade to Pro to create and manage failover groups with up to 20 destinations per group.</p>
+      <Link to="/billing" className="btn btn-primary mt-3">View Pro plan</Link>
+    </section>
+  </div>;
+}
+
 export function FailoverOverview() {
+  return <FailoverPlanGate><FailoverOverviewContent /></FailoverPlanGate>;
+}
+
+function FailoverOverviewContent() {
   const { user, limits } = useAuth();
   useTitle('Domain failover');
   const toast = useToast();
@@ -212,6 +230,10 @@ function GroupSettings({ group, onClose }) {
 }
 
 export function FailoverGroupDetail() {
+  return <FailoverPlanGate><FailoverGroupDetailContent /></FailoverPlanGate>;
+}
+
+function FailoverGroupDetailContent() {
   const { user, limits } = useAuth();
   const { groupId: rawId } = useParams();
   const groupId = Number(rawId);

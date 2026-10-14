@@ -56,26 +56,54 @@ test('another account cannot read, check, edit, or delete a group or its targets
   assert.deepEqual((await api('GET', base, { actor: owner })).body, snapshot);
 });
 
-test('Free plan permits exactly one group and two targets, with atomic failures', async () => {
+test('Free accounts cannot access failover, including existing groups after downgrade', async () => {
+  const fresh = user({ plan: 'free' });
+  assertError(await api('POST', '/rotation-groups', {
+    actor: fresh, body: groupBody('free-denied'),
+  }), 403, 'FAILOVER_PRO_REQUIRED');
+  const session = (await api('GET', '/auth/session', { actor: fresh })).body;
+  assert.equal(session.limits.maxFailoverGroups, 0);
+  assert.equal(session.limits.maxFailoverTargets, 0);
   const owner = user();
-  assertError(await api('POST', '/rotation-groups', {
-    actor: owner, body: groupBody('oversized', 3),
-  }), 403, 'FAILOVER_TARGET_LIMIT');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rotation_groups').get().n, 0);
   const detail = await createGroup(owner);
-  assertError(await api('POST', '/rotation-groups', {
-    actor: owner, body: groupBody('second'),
-  }), 403, 'FAILOVER_GROUP_LIMIT');
-  assertError(await api('POST', `/rotation-groups/${detail.group.id}/targets`, {
-    actor: owner, body: { url: publicHost('third.example.test'), label: 'Third', priority: 3 },
-  }), 403, 'FAILOVER_TARGET_LIMIT');
-  assertError(await api('DELETE', `/rotation-groups/${detail.group.id}/targets/${detail.targets[0].id}`, {
-    actor: owner,
-  }), 400, 'MINIMUM_TARGETS');
+  const base = `/rotation-groups/${detail.group.id}`;
+  db.prepare("UPDATE users SET plan = 'free' WHERE id = ?").run(owner.id);
+  const before = network.requests.length;
+  for (const [method, url, body] of [
+    ['GET', '/rotation-groups'], ['GET', '/rotation-groups/summary'],
+    ['GET', base], ['GET', `${base}/checks`], ['POST', `${base}/check`],
+    ['PATCH', base, { name: 'Denied' }], ['DELETE', base],
+    ['POST', `${base}/targets`, { url: 'https://third.example.test/', label: 'Third', priority: 3 }],
+    ['PATCH', `${base}/targets/${detail.targets[0].id}`, { enabled: false }],
+    ['DELETE', `${base}/targets/${detail.targets[0].id}`],
+  ]) {
+    assertError(await api(method, url, { actor: owner, body }), 403, 'FAILOVER_PRO_REQUIRED');
+  }
+  assertError(await api('GET', `/r/${detail.group.slug}`), 404, 'NOT_FOUND');
+  assert.equal(network.requests.length, before);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rotation_groups').get().n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rotation_targets').get().n, 2);
-  // Limits are account-specific, not global.
+});
+
+test('Pro plan enforces ten groups and twenty targets without partial writes', async () => {
+  const owner = user();
+  const detail = await createGroup(owner, groupBody('full-targets', 20));
+  assertError(await api('POST', `/rotation-groups/${detail.group.id}/targets`, {
+    actor: owner, body: { url: publicHost('extra.example.test'), label: 'Extra', priority: 21 },
+  }), 403, 'FAILOVER_TARGET_LIMIT');
+  for (let i = 1; i < 10; i++) await createGroup(owner, groupBody(`group-${i}`));
+  assertError(await api('POST', '/rotation-groups', {
+    actor: owner, body: groupBody('over-group-limit'),
+  }), 403, 'FAILOVER_GROUP_LIMIT');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rotation_groups WHERE user_id = ?').get(owner.id).n, 10);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rotation_targets WHERE group_id = ?').get(detail.group.id).n, 20);
   assert.equal((await createGroup(user(), groupBody('other-account'))).targets.length, 2);
+});
+
+test('administrators retain failover access regardless of their billing plan', async () => {
+  const admin = user({ plan: 'free', role: 'admin' });
+  assert.equal((await createGroup(admin)).targets.length, 2);
+  assert.equal((await api('GET', '/rotation-groups', { actor: admin })).status, 200);
 });
 
 test('Pro target CRUD is scoped to its group, rejects duplicates, and cascades deletion', async () => {
