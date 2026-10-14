@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS rotation_targets (
   priority          INTEGER NOT NULL DEFAULT 1,
   enabled           INTEGER NOT NULL DEFAULT 1,
   health            TEXT    NOT NULL DEFAULT 'unknown' CHECK (health IN ('unknown','healthy','unhealthy')),
+  destination_version INTEGER NOT NULL DEFAULT 0,
   http_status       INTEGER,
   response_time_ms  INTEGER,
   last_checked_at   INTEGER,
@@ -251,6 +252,11 @@ CREATE INDEX IF NOT EXISTS idx_rotation_checks_user ON rotation_checks(user_id, 
 // Databases created by an earlier version get the new column. Existing accounts count as verified.
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_verified')) {
   db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');
+}
+
+// Keep existing SQLite data; revisions invalidate checks across destination edits.
+if (!db.prepare('PRAGMA table_info(rotation_targets)').all().some((c) => c.name === 'destination_version')) {
+  db.exec('ALTER TABLE rotation_targets ADD COLUMN destination_version INTEGER NOT NULL DEFAULT 0');
 }
 
 /** Run a function in an IMMEDIATE transaction so check-then-write sequences are atomic. */

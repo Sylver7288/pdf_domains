@@ -32,3 +32,9 @@ target CRUD and invalidation, unsafe URL forms, private/reserved and mixed DNS
 answers, transport errors/timeouts, HEAD-to-GET fallback, public priority and
 round-robin resolution, stale/disabled/unhealthy groups, persisted private
 history, and plan-aware scheduled checking.
+
+Deferred HTTP fixtures pause at the actual outbound request until explicitly
+released. Regression cases cover destination edits (including edits away and
+back), disabling/re-enabling, and deletion during a check, plus a newer check
+finishing before an old result. Discarded results cannot approve a changed
+destination, overwrite its health, or enter its history.

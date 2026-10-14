@@ -1,1 +1,2 @@
 - [Domain failover scope](domain-failover-scope.md) — preserve the expiry monitor and current auth/storage; no storage migration was approved.
+- [Failover check identity](failover-check-identity.md) — destination edits need revision identity, not just URL or timestamp equality.

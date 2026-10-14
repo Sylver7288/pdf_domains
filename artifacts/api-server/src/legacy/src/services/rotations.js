@@ -320,7 +320,10 @@ export async function checkRotationGroup(groupId, userId, { notify = true } = {}
   db.transaction(() => {
     for (const { target, result } of results) {
       const current = db.prepare('SELECT * FROM rotation_targets WHERE id = ? AND group_id = ?').get(target.id, groupId);
-      if (!current) continue;
+      // Network results belong only to the enabled destination revision checked.
+      // A revision also catches edit-away-and-back and disable/re-enable races.
+      if (!current || !current.enabled || current.url !== target.url ||
+          current.destination_version !== target.destination_version) continue;
       const previousHealth = current.health;
       db.prepare(`
         UPDATE rotation_targets
@@ -330,7 +333,7 @@ export async function checkRotationGroup(groupId, userId, { notify = true } = {}
       db.prepare(`
         INSERT INTO rotation_checks (group_id, target_id, user_id, target_url, health, http_status, response_time_ms, error, checked_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(groupId, target.id, userId, current.url, result.health, result.httpStatus, result.responseTimeMs, result.error, now);
+      `).run(groupId, target.id, userId, target.url, result.health, result.httpStatus, result.responseTimeMs, result.error, now);
       if (notify && previousHealth !== 'unknown' && previousHealth !== result.health) {
         transitions.push({ target: { ...current, label: current.label, url: current.url }, from: previousHealth, to: result.health });
       }

@@ -74,7 +74,8 @@ function request(url, options, callback) {
         });
       });
       network.requests.push({ url: url.toString(), options, address, all });
-      const outcome = fixture[options.method] ?? fixture.status;
+      fixture.started?.();
+      const outcome = await (fixture[options.method] ?? fixture.status);
       if (outcome === 'timeout') {
         assert.equal(req.timeout, 4500);
         req.onTimeout();
@@ -144,6 +145,17 @@ export function publicHost(hostname, response = { status: 200 }) {
   network.records.set(hostname, [{ address: '93.184.215.14', family: 4 }]);
   network.responses.set(hostname, response);
   return `https://${hostname}/`;
+}
+
+// Wait for the real checker to reach HTTP, then release its response explicitly.
+// No sleeps, wall-clock races, or real network are involved.
+export function deferredResponse(hostname) {
+  let started;
+  let release;
+  const reached = new Promise((resolve) => { started = resolve; });
+  const status = new Promise((resolve) => { release = resolve; });
+  network.responses.set(hostname, { status, started });
+  return { reached, release };
 }
 
 export function user({ plan = 'free', role = 'user', verified = true } = {}) {

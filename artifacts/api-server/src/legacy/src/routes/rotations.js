@@ -207,6 +207,7 @@ manage.patch('/:groupId/targets/:targetId', (req, res) => {
 
   const fields = [];
   const values = [];
+  let changedDestination = false;
   if (body.url !== undefined) {
     const url = normalizeTargetUrl(body.url);
     if (url !== current.url && db.prepare('SELECT 1 FROM rotation_targets WHERE group_id = ? AND url = ? AND id != ?').get(id, url, targetId)) {
@@ -214,19 +215,21 @@ manage.patch('/:groupId/targets/:targetId', (req, res) => {
     }
     fields.push('url = ?');
     values.push(url);
-    if (url !== current.url) {
-      fields.push("health = 'unknown'", 'http_status = NULL', 'response_time_ms = NULL', 'last_checked_at = NULL', 'last_error = NULL');
-    }
+    changedDestination = url !== current.url;
   }
   if (body.label !== undefined) { fields.push('label = ?'); values.push(body.label.trim() || current.label); }
   if (body.priority !== undefined) { fields.push('priority = ?'); values.push(body.priority); }
   if (body.enabled !== undefined) { fields.push('enabled = ?'); values.push(body.enabled ? 1 : 0); }
+  const changedEnabled = body.enabled !== undefined && Number(body.enabled) !== current.enabled;
+  if (changedDestination || changedEnabled) {
+    fields.push('destination_version = destination_version + 1',
+      "health = 'unknown'", 'http_status = NULL', 'response_time_ms = NULL', 'last_checked_at = NULL', 'last_error = NULL');
+  }
   if (fields.length) {
     fields.push('updated_at = ?');
     values.push(Date.now(), targetId, id);
     db.transaction(() => {
       db.prepare(`UPDATE rotation_targets SET ${fields.join(', ')} WHERE id = ? AND group_id = ?`).run(...values);
-      const changedDestination = body.url !== undefined && normalizeTargetUrl(body.url) !== current.url;
       if (body.enabled === false || changedDestination) {
         db.prepare('UPDATE rotation_groups SET active_target_id = NULL, updated_at = ? WHERE id = ? AND active_target_id = ?')
           .run(Date.now(), id, targetId);
