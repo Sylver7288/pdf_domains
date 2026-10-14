@@ -45,6 +45,27 @@ on rejected checks. Requests run immediately against local fixtures; there is
 no minute-long wait, production network traffic, or change to the existing
 limiter bypass.
 
+`rotations-proxy-rate-limits.test.js` uses a separate temporary database and real
+local HTTP proxy sockets, with clients bound to different loopback addresses.
+It leaves `TRUST_PROXY` unset to verify the current default of one trusted hop,
+including independent 300/IP/minute quotas and spoofed forwarded entries to the
+left of the socket address appended by ingress. A second, test-only topology
+trusts `127.0.0.1/32` and verifies that an untrusted peer's forwarded headers
+cannot reset its quota. Rejections across slugs leave selection/history unchanged.
+Only loopback HTTP traffic is allowed; DNS and external HTTP/HTTPS work fail.
+
+Run these proxy cases alone:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-proxy-rate-limits.test.js
+```
+
+These fixtures do not establish the live deployment topology or change its
+settings. Numeric one-hop trust requires the API to be reachable only through
+ingress that appends or overwrites the actual client address; it does not itself
+reject a direct peer's forwarded headers. Address-restricted trust is tested as
+a separate supported configuration, not asserted to be the production setting.
+
 Coverage includes authenticated management and ownership, Free-plan limits,
 target CRUD and invalidation, unsafe URL forms, private/reserved and mixed DNS
 answers, transport errors/timeouts, HEAD-to-GET fallback, public priority and

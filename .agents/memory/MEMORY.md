@@ -1,2 +1,3 @@
 - [Domain failover scope](domain-failover-scope.md) — preserve the expiry monitor and current auth/storage; no storage migration was approved.
 - [Failover check identity](failover-check-identity.md) — destination edits need revision identity, not just URL or timestamp equality.
+- [Proxy test scope](proxy-test-scope.md) — local one-hop fixtures do not establish live ingress topology or justify production trust changes.
