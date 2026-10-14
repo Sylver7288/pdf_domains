@@ -25,6 +25,7 @@ Object.assign(process.env, {
 
 export const { db } = await import('../../src/legacy/src/db.js');
 export const { signToken, COOKIE_NAME } = await import('../../src/legacy/src/services/auth.js');
+export const { runRotationMonitor } = await import('../../src/legacy/src/services/rotations.js');
 const { createApp } = await import('../../src/legacy/src/app.js');
 
 export const network = { lookups: 0, requests: 0, unexpected: [] };

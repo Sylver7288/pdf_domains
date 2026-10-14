@@ -89,6 +89,22 @@ Run just the mixed-flow test:
 pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-mixed-rate-limits.test.js
 ```
 
+`rotations-scheduled-rate-limits.test.js` uses the limiter-enabled helper and a
+Date-only mock clock to interleave real scheduled monitor runs with authenticated
+manual checks. Scheduled fixture work persists fresh health/history before the
+first manual request, midway through its quota, and while it is exhausted.
+Exact remaining/reset headers prove scheduled work neither spends the 30/user/minute
+quota nor starts, resets, or extends its window. Rejected manual requests do no
+work; the full quota renews at its original deadline. Only fixture due timestamps
+are changed to fit the five-minute Pro cadence into this scenario; production
+behavior is unchanged. All 64 API requests stay below the global limit.
+
+Run just the scheduled/manual regression:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-scheduled-rate-limits.test.js
+```
+
 `rotations-proxy-rate-limits.test.js` uses a separate temporary database and real
 local HTTP proxy sockets, with clients bound to different loopback addresses.
 It leaves `TRUST_PROXY` unset to verify the current default of one trusted hop,
