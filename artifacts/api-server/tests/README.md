@@ -60,6 +60,20 @@ Run just the expiry tests:
 pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-rate-limit-expiry.test.js
 ```
 
+`rotations-mixed-rate-limits.test.js` verifies both flows on the same loopback IP
+using the independent rate-limit helper and a Date-only mock clock. Exhausting
+public resolution leaves all 30 authenticated manual checks available, with
+fixture work and persisted history. Staggered windows prove public resolution
+renews its own full quota while manual checks remain blocked, and renewing
+manual checks cannot reopen an exhausted public quota. It runs in its own
+process and explicitly stays below the global 1000/IP/15-minute quota.
+
+Run just the mixed-flow test:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-mixed-rate-limits.test.js
+```
+
 `rotations-proxy-rate-limits.test.js` uses a separate temporary database and real
 local HTTP proxy sockets, with clients bound to different loopback addresses.
 It leaves `TRUST_PROXY` unset to verify the current default of one trusted hop,
