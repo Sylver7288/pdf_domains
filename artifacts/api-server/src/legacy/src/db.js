@@ -255,6 +255,10 @@ if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_
 }
 
 // Keep existing SQLite data; revisions invalidate checks across destination edits.
+if (!db.prepare('PRAGMA table_info(rotation_groups)').all().some((c) => c.name === 'entry_domain')) {
+  db.exec('ALTER TABLE rotation_groups ADD COLUMN entry_domain TEXT');
+}
+
 if (!db.prepare('PRAGMA table_info(rotation_targets)').all().some((c) => c.name === 'destination_version')) {
   db.exec('ALTER TABLE rotation_targets ADD COLUMN destination_version INTEGER NOT NULL DEFAULT 0');
 }

@@ -9,6 +9,11 @@ import type { RotationStrategy } from './rotationStrategy';
 
 export interface RotationGroupUpdate {
   /**
+     * @maxLength 253
+     * @nullable
+     */
+  entryDomain?: string | null;
+  /**
      * @minLength 1
      * @maxLength 100
      */

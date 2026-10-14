@@ -266,6 +266,9 @@ components:
     RotationGroup:
       type: object
       properties:
+        entryDomain:
+          type: ["string", "null"]
+          description: Optional entry hostname saved for later setup, not a live domain connection.
         id:
           type: integer
         name:
@@ -448,6 +451,9 @@ components:
     RotationGroupInput:
       type: object
       properties:
+        entryDomain:
+          type: ["string", "null"]
+          maxLength: 253
         name:
           type: string
           minLength: 1
@@ -469,6 +475,9 @@ components:
     RotationGroupUpdate:
       type: object
       properties:
+        entryDomain:
+          type: ["string", "null"]
+          maxLength: 253
         name:
           type: string
           minLength: 1

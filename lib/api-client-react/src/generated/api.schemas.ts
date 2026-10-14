@@ -27,6 +27,11 @@ export const RotationStrategy = {
 } as const;
 
 export interface RotationGroup {
+  /**
+     * Optional entry hostname saved for later setup, not a live domain connection.
+     * @nullable
+     */
+  entryDomain?: string | null;
   id: number;
   name: string;
   slug: string;
@@ -117,6 +122,11 @@ export interface RotationTargetUpdate {
 
 export interface RotationGroupInput {
   /**
+     * @maxLength 253
+     * @nullable
+     */
+  entryDomain?: string | null;
+  /**
      * @minLength 1
      * @maxLength 100
      */
@@ -136,6 +146,11 @@ export interface RotationGroupInput {
 }
 
 export interface RotationGroupUpdate {
+  /**
+     * @maxLength 253
+     * @nullable
+     */
+  entryDomain?: string | null;
   /**
      * @minLength 1
      * @maxLength 100

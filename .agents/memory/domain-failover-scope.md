@@ -21,6 +21,12 @@ The user wants visitors to enter through their own entry domain, not only the ap
 
 **How to apply:** include custom entry-domain configuration and ownership verification in failover work; distinguish preview configuration from a live domain connection. Do not publish or change DNS without approval.
 
+Leave the entry-domain setting blank by default so the user can enter it themselves.
+
+**Why:** the user said “leave it blank i will do it on my own.”
+
+**How to apply:** do not prefill or choose a hostname for them. A saved hostname is only draft configuration until ownership, hosting and DNS are connected.
+
 The editable project was prepared as a clean copy without the original SQLite database or `.env`; the user approved removing the raw ZIP uploads. Existing accounts and data from those archives are intentionally not present.
 
 **Why:** the user selected a sanitized project copy and approved removing both raw uploads.

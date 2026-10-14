@@ -8,6 +8,11 @@
 import type { RotationStrategy } from './rotationStrategy';
 
 export interface RotationGroup {
+  /**
+     * Optional entry hostname saved for later setup, not a live domain connection.
+     * @nullable
+     */
+  entryDomain?: string | null;
   id: number;
   name: string;
   slug: string;

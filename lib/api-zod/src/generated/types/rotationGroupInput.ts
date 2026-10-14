@@ -10,6 +10,11 @@ import type { RotationTargetInput } from './rotationTargetInput';
 
 export interface RotationGroupInput {
   /**
+     * @maxLength 253
+     * @nullable
+     */
+  entryDomain?: string | null;
+  /**
      * @minLength 1
      * @maxLength 100
      */

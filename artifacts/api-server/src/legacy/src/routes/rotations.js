@@ -37,6 +37,7 @@ import {
   listRotationGroups,
   maxFailoverGroupsFor,
   maxFailoverTargetsFor,
+  normalizeEntryDomain,
   normalizeTargetUrl,
   resolveRotationLink,
 } from '../services/rotations.js';
@@ -115,6 +116,7 @@ manage.get('/', (req, res) => {
 manage.post('/', requireVerified, (req, res) => {
   const body = CreateRotationGroupBody.parse(req.body);
   const targets = uniqueTargets(body.targets);
+  const entryDomain = normalizeEntryDomain(body.entryDomain);
   const now = Date.now();
   let inserted;
   try {
@@ -122,9 +124,9 @@ manage.post('/', requireVerified, (req, res) => {
       assertGroupCapacity(req.user);
       assertTargetCapacity(req.user, -1, targets.length);
       const group = db.prepare(`
-        INSERT INTO rotation_groups (user_id, name, slug, strategy, enabled, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 1, ?, ?)
-      `).run(req.user.id, body.name.trim(), body.slug.toLowerCase(), body.strategy, now, now);
+        INSERT INTO rotation_groups (user_id, name, slug, strategy, entry_domain, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+      `).run(req.user.id, body.name.trim(), body.slug.toLowerCase(), body.strategy, entryDomain, now, now);
       const groupIdValue = Number(group.lastInsertRowid);
       const insertTarget = db.prepare(`
         INSERT INTO rotation_targets (group_id, url, label, priority, enabled, created_at, updated_at)
@@ -161,6 +163,7 @@ manage.patch('/:groupId', (req, res) => {
   const body = UpdateRotationGroupBody.parse(req.body);
   const fields = [];
   const values = [];
+  if (body.entryDomain !== undefined) { fields.push('entry_domain = ?'); values.push(normalizeEntryDomain(body.entryDomain)); }
   if (body.name !== undefined) { fields.push('name = ?'); values.push(body.name.trim()); }
   if (body.strategy !== undefined) { fields.push('strategy = ?'); values.push(body.strategy); }
   if (body.enabled !== undefined) { fields.push('enabled = ?'); values.push(body.enabled ? 1 : 0); }

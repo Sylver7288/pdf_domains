@@ -79,6 +79,21 @@ export function normalizeTargetUrl(raw) {
   return url.toString();
 }
 
+// Draft configuration only: saving a hostname does not claim ownership or route traffic.
+export function normalizeEntryDomain(raw) {
+  if (raw == null || raw.trim() === '') return null;
+  const hostname = raw.trim().toLowerCase().replace(/\.$/, '');
+  if (hostname.length > 253 || isIP(hostname) ||
+      hostname.endsWith('.local') || hostname.endsWith('.localhost') ||
+      hostname.endsWith('.internal') || !hostname.includes('.') ||
+      !hostname.split('.').every((label) =>
+        label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) ||
+      /^\d+$/.test(hostname.split('.').at(-1))) {
+    throw badRequest('Enter a public domain or subdomain only, without https://, a port, or a path.', 'INVALID_ENTRY_DOMAIN');
+  }
+  return hostname;
+}
+
 async function resolvePublicAddress(hostname) {
   let records;
   try {
@@ -178,6 +193,7 @@ function checkView(row) {
 
 function groupView(row) {
   return {
+    entryDomain: row.entry_domain || null,
     id: Number(row.id),
     name: row.name,
     slug: row.slug,

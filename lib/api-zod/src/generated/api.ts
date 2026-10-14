@@ -27,6 +27,7 @@ export const GetRotationSummaryResponse = zod.object({
   "unhealthyTargetCount": zod.number().int(),
   "checksToday": zod.number().int(),
   "groups": zod.array(zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -56,6 +57,7 @@ export const GetRotationSummaryResponse = zod.object({
  * @summary List the current account's failover groups
  */
 export const ListRotationGroupsResponseItem = zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -74,6 +76,8 @@ export const ListRotationGroupsResponse = zod.array(ListRotationGroupsResponseIt
 /**
  * @summary Create a failover group with at least two targets
  */
+export const createRotationGroupBodyEntryDomainMax = 253;
+
 export const createRotationGroupBodyNameMax = 100;
 
 export const createRotationGroupBodySlugMin = 3;
@@ -93,6 +97,7 @@ export const createRotationGroupBodyTargetsMax = 20;
 
 
 export const CreateRotationGroupBody = zod.object({
+  "entryDomain": zod.string().max(createRotationGroupBodyEntryDomainMax).nullish(),
   "name": zod.string().min(1).max(createRotationGroupBodyNameMax),
   "slug": zod.string().min(createRotationGroupBodySlugMin).max(createRotationGroupBodySlugMax).regex(createRotationGroupBodySlugRegExp),
   "strategy": zod.enum(['round_robin', 'priority']),
@@ -106,6 +111,7 @@ export const CreateRotationGroupBody = zod.object({
 
 export const CreateRotationGroupResponse = zod.object({
   "group": zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -155,6 +161,7 @@ export const GetRotationGroupParams = zod.object({
 
 export const GetRotationGroupResponse = zod.object({
   "group": zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -202,11 +209,14 @@ export const UpdateRotationGroupParams = zod.object({
   "groupId": zod.coerce.number().int().min(1)
 })
 
+export const updateRotationGroupBodyEntryDomainMax = 253;
+
 export const updateRotationGroupBodyNameMax = 100;
 
 
 
 export const UpdateRotationGroupBody = zod.object({
+  "entryDomain": zod.string().max(updateRotationGroupBodyEntryDomainMax).nullish(),
   "name": zod.string().min(1).max(updateRotationGroupBodyNameMax).optional(),
   "strategy": zod.enum(['round_robin', 'priority']).optional(),
   "enabled": zod.boolean().optional()
@@ -214,6 +224,7 @@ export const UpdateRotationGroupBody = zod.object({
 
 export const UpdateRotationGroupResponse = zod.object({
   "group": zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -291,6 +302,7 @@ export const AddRotationTargetBody = zod.object({
 
 export const AddRotationTargetResponse = zod.object({
   "group": zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -357,6 +369,7 @@ export const UpdateRotationTargetBody = zod.object({
 
 export const UpdateRotationTargetResponse = zod.object({
   "group": zod.object({
+  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),

@@ -49,6 +49,7 @@ function GroupForm({ onClose }) {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [strategy, setStrategy] = useState('priority');
+  const [entryDomain, setEntryDomain] = useState('');
   const [targets, setTargets] = useState([{ url: '', label: 'Primary', priority: 1 }, { url: '', label: 'Backup', priority: 2 }]);
   const [formError, setFormError] = useState('');
   const updateTarget = (index, key, value) => setTargets((old) => old.map((target, i) => i === index ? { ...target, [key]: value } : target));
@@ -60,7 +61,7 @@ function GroupForm({ onClose }) {
       setFormError('Each destination must start with http:// or https://.');
       return;
     }
-    create.mutate({ data: { name: name.trim(), slug: slug.trim(), strategy, targets: targets.map((t, i) => ({ ...t, url: t.url.trim(), priority: i + 1 })) } }, {
+    create.mutate({ data: { name: name.trim(), slug: slug.trim(), strategy, entryDomain: entryDomain.trim() || null, targets: targets.map((t, i) => ({ ...t, url: t.url.trim(), priority: i + 1 })) } }, {
       onSuccess: async (result) => {
         await Promise.all([
           client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }),
@@ -80,6 +81,7 @@ function GroupForm({ onClose }) {
         <form className="failover-form" onSubmit={submit}>
           <Field label="Group name" htmlFor="rotation-name"><input id="rotation-name" className="input" required maxLength={100} value={name} onChange={(e) => { setName(e.target.value); setSlug(autoSlug(e.target.value)); }} placeholder="Customer portal" /></Field>
           <Field label="Public link slug" htmlFor="rotation-slug" help="Lowercase letters, numbers, and hyphens."><div className="failover-slug-field"><span>{window.location.host}/r/</span><input id="rotation-slug" value={slug} onChange={(e) => setSlug(autoSlug(e.target.value))} required minLength={3} maxLength={48} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></div></Field>
+          <Field label="Entry domain (optional)" htmlFor="rotation-entry-domain" help="Saved for later setup only. Saving does not connect DNS or activate routing; publishing, domain ownership verification and hosting/DNS setup are needed later."><input id="rotation-entry-domain" data-testid="input-entry-domain" className="input" maxLength={253} value={entryDomain} onChange={(e) => setEntryDomain(e.target.value)} placeholder="go.example.com" /></Field>
           <div className="field"><span className="label">Routing strategy</span><div className="failover-strategies">
             <button type="button" className={strategy === 'priority' ? 'strategy-option chosen' : 'strategy-option'} aria-pressed={strategy === 'priority'} onClick={() => setStrategy('priority')}><strong>Priority</strong><small>Use destinations in the order listed.</small></button>
             <button type="button" className={strategy === 'round_robin' ? 'strategy-option chosen' : 'strategy-option'} aria-pressed={strategy === 'round_robin'} onClick={() => setStrategy('round_robin')}><strong>Round robin</strong><small>Rotate traffic across healthy destinations.</small></button>
@@ -211,10 +213,11 @@ function GroupSettings({ group, onClose }) {
   const update = useUpdateRotationGroup();
   const [name, setName] = useState(group.name);
   const [strategy, setStrategy] = useState(group.strategy);
+  const [entryDomain, setEntryDomain] = useState(group.entryDomain || '');
   const [formError, setFormError] = useState('');
   const submit = (e) => {
     e.preventDefault();
-    update.mutate({ groupId: group.id, data: { name: name.trim(), strategy } }, {
+    update.mutate({ groupId: group.id, data: { name: name.trim(), strategy, entryDomain: entryDomain.trim() || null } }, {
       onSuccess: async () => {
         await Promise.all([client.invalidateQueries({ queryKey: getGetRotationGroupQueryKey(group.id) }), client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() })]);
         toast.success('Group settings saved.');
@@ -225,7 +228,7 @@ function GroupSettings({ group, onClose }) {
   };
   return <div className="failover-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !update.isPending) onClose(); }}><section className="failover-modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="group-settings-title">
     <div className="failover-modal-head"><div><span className="failover-kicker">Configuration</span><h2 id="group-settings-title">Group settings</h2></div><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={19} /></button></div>
-    <form className="failover-form" onSubmit={submit}><Field label="Group name" htmlFor="group-settings-name"><input id="group-settings-name" className="input" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field><div className="field"><span className="label">Routing strategy</span><select className="select" value={strategy} onChange={(e) => setStrategy(e.target.value)}><option value="priority">Priority — prefer destinations in order</option><option value="round_robin">Round robin — rotate healthy destinations</option></select></div><p className="failover-readonly-slug"><Link2 size={14} /> Public slug can’t be changed: <code>{group.slug}</code></p>{formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}<div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={update.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={update.isPending}>{update.isPending && <span className="spinner" />} Save changes</button></div></form>
+    <form className="failover-form" onSubmit={submit}><Field label="Group name" htmlFor="group-settings-name"><input id="group-settings-name" className="input" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></Field><div className="field"><span className="label">Routing strategy</span><select className="select" value={strategy} onChange={(e) => setStrategy(e.target.value)}><option value="priority">Priority — prefer destinations in order</option><option value="round_robin">Round robin — rotate healthy destinations</option></select></div><Field label="Entry domain (optional)" htmlFor="group-settings-entry-domain" help="Saved for later setup only. Saving does not connect DNS or activate routing; publishing, domain ownership verification and hosting/DNS setup are needed later."><input id="group-settings-entry-domain" data-testid="input-settings-entry-domain" className="input" maxLength={253} value={entryDomain} onChange={(e) => setEntryDomain(e.target.value)} placeholder="go.example.com" /></Field><p className="failover-readonly-slug"><Link2 size={14} /> Public slug can’t be changed: <code>{group.slug}</code></p>{formError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{formError}</div>}<div className="row row-between failover-modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={update.isPending}>Cancel</button><button type="submit" className="btn btn-primary" disabled={update.isPending}>{update.isPending && <span className="spinner" />} Save changes</button></div></form>
   </section></div>;
 }
 
@@ -318,6 +321,7 @@ function FailoverGroupDetailContent() {
         <section className="card failover-share-card"><span className="failover-kicker">Public failover link</span><h3>Share this route</h3><p>Visitors are sent to an enabled destination that has passed its latest health check.</p><div className="failover-copy-field"><Link2 size={15} /><input readOnly value={publicHref} aria-label="Public failover link" /><button type="button" onClick={copyLink} aria-label="Copy public link"><Copy size={15} /></button></div><a href={publicHref} target="_blank" rel="noreferrer" className="failover-open-link">Open public link <ExternalLink size={13} /></a></section>
         <section className="card failover-check-card"><div className="card-head"><h3>Recent checks</h3><span className="check-count">{latestChecks.length}</span></div>{checksQuery.isError && <div className="failover-inline-error">Couldn’t load check history. <button type="button" onClick={() => checksQuery.refetch()}>Retry</button></div>}{checksQuery.isLoading ? <div className="failover-check-loading"><div /><div /><div /></div> : latestChecks.length ? <div className="failover-check-list">{latestChecks.slice(0, 8).map((item) => <div className="failover-check-entry" key={item.id}><span className={`check-dot check-${item.health}`} /><div className="check-entry-main"><strong>{item.targetUrl}</strong><span>{ago(item.checkedAt)}{item.httpStatus ? ` · HTTP ${item.httpStatus}` : ''}{item.responseTimeMs != null ? ` · ${item.responseTimeMs} ms` : ''}</span>{item.error && <small>{item.error}</small>}</div><span className={`check-health-label check-${item.health}`}>{item.health}</span></div>)}</div> : <div className="failover-check-empty"><Activity size={18} /><span>No health checks yet</span><small>Run a check to see destination availability here.</small></div>}</section>
         <button type="button" className="failover-delete-group" onClick={() => setConfirmDeleteGroup(true)}><Trash2 size={15} /> Delete this group</button>
+        <section className="card failover-share-card" data-testid="card-entry-domain"><span className="failover-kicker">Entry domain</span><h3>Saved for later setup, not connected</h3><div className="failover-copy-field"><Globe2 size={15} /><span data-testid="text-entry-domain">{group.entryDomain || 'Not configured'}</span></div><p className="muted small">This hostname is only saved. It does not connect DNS or activate routing. Publishing, domain ownership verification and hosting/DNS setup are needed later. Your public /r link above is unchanged.</p></section>
       </aside>
     </div>
     <div className="failover-strategy-note"><span className="strategy-note-mark"><Activity size={16} /></span><p><strong>{group.strategy === 'priority' ? 'Priority routing' : 'Round robin routing'}.</strong> {group.strategy === 'priority' ? 'The lowest priority number is preferred; unavailable destinations are skipped.' : 'Traffic rotates across enabled, healthy destinations.'} {targets.length < 2 && 'Add at least two destinations for effective failover.'}</p></div>
