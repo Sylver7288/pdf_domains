@@ -1,15 +1,23 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { get, post, setUnauthorizedHandler } from '../lib/api.js';
+import { useQueryClient } from '@tanstack/react-query';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const queryClient = useQueryClient();
+  const currentUserId = useRef(null);
   const [state, setState] = useState({ loading: true, user: null, usage: null, limits: null });
   const sessionExpired = useRef(false);
 
   const apply = useCallback((data) => {
+    const nextUserId = data?.user?.id ?? null;
+    if (currentUserId.current !== nextUserId) {
+      queryClient.clear();
+      currentUserId.current = nextUserId;
+    }
     setState({ loading: false, user: data?.user ?? null, usage: data?.usage ?? null, limits: data?.limits ?? null });
-  }, []);
+  }, [queryClient]);
 
   const refresh = useCallback(async () => {
     try {
@@ -27,10 +35,10 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       sessionExpired.current = true;
-      setState((s) => (s.user ? { loading: false, user: null, usage: null, limits: null } : s));
+      apply(null);
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [apply]);
 
   const login = useCallback(async (email, password) => {
     const data = await post('/auth/login', { email, password });
