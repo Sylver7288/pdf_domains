@@ -9,6 +9,12 @@ Domain failover is an additional feature in the existing PDF Genius AI product, 
 
 **How to apply:** keep expiry monitoring separate from failover management; do not migrate the database as part of routine feature work.
 
+Domain rotation is supposed to switch automatically when a domain is blocked; manual disabling is not the intended behavior.
+
+**Why:** the user said “remember this is supposed to rotate automatically when a domain is blocked.”
+
+**How to apply:** treat automatic block detection and switching as the product requirement. Clarify what kind of blocking is intended; server reachability alone does not establish availability on visitors' networks.
+
 Domain failover must not be available to Free-plan accounts. The demo is for previewing the Pro feature, not evidence that Free users should have access.
 
 **Why:** the user explicitly corrected the Free-plan entitlement: “free plan should not have access.”
