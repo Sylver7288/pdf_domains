@@ -89,6 +89,24 @@ Run just the mixed-flow test:
 pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-mixed-rate-limits.test.js
 ```
 
+`rotations-global-rate-limits.test.js` deliberately reaches the overall
+1000/IP/15-minute quota in its own isolated process with the limiter-enabled
+helper. Four Date-controlled minute windows each allow 250 public resolutions,
+below the shared 300/IP/minute limit, across two round-robin slugs. Global
+rejections show exact 1000/900-second policy, remaining/reset and retry headers,
+and cannot change selection, health, history, or outbound counters, even after
+the public quota renews. A real scheduled fixture check keeps health fresh for
+the 15-minute boundary without spending API slots. Rejection one millisecond
+before expiry and recovery exactly at expiry prove denied requests do not
+extend the global window; the recovered API and full public quota both work.
+Production limits and the helper bypass remain unchanged.
+
+Run just the overall-traffic regression:
+
+```sh
+pnpm --filter @workspace/api-server exec node --import tsx --test tests/rotations-global-rate-limits.test.js
+```
+
 `rotations-scheduled-rate-limits.test.js` uses the limiter-enabled helper and a
 Date-only mock clock to interleave real scheduled monitor runs with authenticated
 manual checks. Scheduled fixture work persists fresh health/history before the
