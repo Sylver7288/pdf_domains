@@ -100,6 +100,64 @@ test('manual check quota reopens at window expiry and runs a full new minute of 
   assert.deepEqual(groupState(link), resumedState);
 });
 
+test('expiring an older user window cannot reset a newer user quota on the same IP', { timeout: 20_000 }, async (t) => {
+  const start = START + 5 * WINDOW_MS;
+  freezeClock(t, start);
+  const older = user();
+  const newer = user();
+  const olderLink = group(older, 'staggered-older-user');
+  const newerLink = group(newer, 'staggered-newer-user');
+  const check = (actor, link) => api('POST', `/rotation-groups/${link.id}/check`, { actor });
+  const exhaust = async (actor, link) => {
+    for (let i = 0; i < 30; i++) {
+      const result = await check(actor, link);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.checkedCount, 2);
+      assertQuota(result, 30, 29 - i, 60);
+    }
+  };
+
+  await exhaust(older, olderLink);
+  assertLimited(await check(older, olderLink), 30, 60);
+  t.mock.timers.setTime(start + 20_000);
+  await exhaust(newer, newerLink);
+  assertLimited(await check(newer, newerLink), 30, 60);
+  const exhaustedWork = workSnapshot();
+  const newerState = groupState(newerLink);
+
+  t.mock.timers.setTime(start + WINDOW_MS - 1);
+  assertLimited(await check(older, olderLink), 30, 1);
+  assertLimited(await check(newer, newerLink), 30, 21);
+  assert.deepEqual(workSnapshot(), exhaustedWork);
+  t.mock.timers.setTime(start + WINDOW_MS);
+  assertLimited(await check(newer, newerLink), 30, 20);
+
+  // Renew and exhaust only the older quota. No store reset or timer sweep.
+  await exhaust(older, olderLink);
+  assert.equal(network.lookups - exhaustedWork.lookups, 60);
+  assert.equal(network.requests - exhaustedWork.requests, 60);
+  assert.equal(workSnapshot().checks - exhaustedWork.checks, 60);
+  const resumedWork = workSnapshot();
+  const olderState = groupState(olderLink);
+  assertLimited(await check(older, olderLink), 30, 60);
+  assertLimited(await check(newer, newerLink), 30, 20);
+  assert.deepEqual(groupState(newerLink), newerState, 'The newer user must remain untouched');
+  assert.deepEqual(workSnapshot(), resumedWork, 'Blocked checks must not perform work');
+
+  t.mock.timers.setTime(start + WINDOW_MS + 19_999);
+  assertLimited(await check(newer, newerLink), 30, 1);
+  assert.deepEqual(workSnapshot(), resumedWork);
+  t.mock.timers.setTime(start + WINDOW_MS + 20_000);
+  const reopened = await check(newer, newerLink);
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
+  assert.equal(reopened.body.checkedCount, 2);
+  assertQuota(reopened, 30, 29, 60);
+  const reopenedWork = workSnapshot();
+  assertLimited(await check(older, olderLink), 30, 40);
+  assert.deepEqual(groupState(olderLink), olderState);
+  assert.deepEqual(workSnapshot(), reopenedWork);
+});
+
 test('public resolution quota reopens after expiry and resumes round-robin selection without target checks', { timeout: 20_000 }, async (t) => {
   freezeClock(t, START + 10 * WINDOW_MS);
   const now = Date.now();

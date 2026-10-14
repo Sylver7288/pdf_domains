@@ -8,27 +8,29 @@ let links;
 before(() => { links = seedLinks(); });
 after(cleanup);
 
-function assertQuota(result, remaining) {
+function assertQuota(result, remaining, expectedReset) {
   assert.equal(result.headers['ratelimit-policy'], '300;w=60');
   assert.match(result.headers.ratelimit, new RegExp(`^limit=300, remaining=${remaining}, reset=\\d+$`));
   const reset = Number(result.headers.ratelimit.match(/reset=(\d+)/)[1]);
   assert.ok(reset > 0 && reset <= 60);
+  if (expectedReset !== undefined) assert.equal(reset, expectedReset);
 }
 
-function assertAllowed(result, slug, remaining) {
+function assertAllowed(result, slug, remaining, expectedReset) {
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.ok(result.body.destinationUrl.startsWith(`https://${slug}-`));
-  assertQuota(result, remaining);
+  assertQuota(result, remaining, expectedReset);
 }
 
-function assertLimited(result) {
+function assertLimited(result, expectedReset) {
   assert.equal(result.status, 429, JSON.stringify(result.body));
   assert.equal(result.body.ok, false);
   assert.equal(result.body.error.code, 'RATE_LIMITED');
   assert.equal(typeof result.body.error.message, 'string');
-  assertQuota(result, 0);
+  assertQuota(result, 0, expectedReset);
   const retry = Number(result.headers['retry-after']);
   assert.ok(retry > 0 && retry <= 60);
+  if (expectedReset !== undefined) assert.equal(result.headers['retry-after'], String(expectedReset));
 }
 
 test('default single-hop proxy gives two socket clients independent 300/IP quotas across slugs', { timeout: 20000 }, async () => {
@@ -59,6 +61,61 @@ test('default single-hop proxy gives two socket clients independent 300/IP quota
   }
   assert.deepEqual(snapshot(), exhausted, 'Blocked clients must not advance either slug or write history');
   assert.deepEqual(unexpectedNetwork, []);
+});
+
+test('expiring an older socket client window leaves the newer IP quota and reset deadline intact', { timeout: 20000 }, async (t) => {
+  const start = Date.UTC(2030, 0, 1);
+  // Date only: local sockets and request deadlines keep using real timers.
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  t.after(() => t.mock.timers.reset());
+  // Seed fresh targets under the same clock so health freshness is independent
+  // of the real-time fixtures used by the other proxy scenarios.
+  const links = seedLinks('staggered-proxy');
+  const { proxyPort } = await startFixture();
+  const older = '127.0.0.9';
+  const newer = '127.0.0.10';
+  const exhaust = async (client) => {
+    for (let i = 0; i < 300; i++) {
+      const slug = links[i % links.length];
+      assertAllowed(await resolveLink(proxyPort, client, slug), slug, 299 - i, 60);
+    }
+  };
+  const assertBlocked = async (client, reset) => {
+    for (const slug of links) {
+      assertLimited(await resolveLink(proxyPort, client, slug), reset);
+    }
+  };
+
+  await exhaust(older);
+  await assertBlocked(older, 60);
+  t.mock.timers.setTime(start + 20_000);
+  await exhaust(newer);
+  await assertBlocked(newer, 60);
+  const exhausted = snapshot();
+
+  t.mock.timers.setTime(start + 59_999);
+  await assertBlocked(older, 1);
+  await assertBlocked(newer, 21);
+  assert.deepEqual(snapshot(), exhausted, 'Blocked clients must not change selection or history');
+  t.mock.timers.setTime(start + 60_000);
+  await assertBlocked(newer, 20);
+  // Access the older entry to expire it lazily, then use its entire new quota.
+  await exhaust(older);
+  const resumed = snapshot();
+  await assertBlocked(older, 60);
+  await assertBlocked(newer, 20);
+  assert.deepEqual(snapshot(), resumed, 'Renewing one client must not unblock the other');
+
+  t.mock.timers.setTime(start + 79_999);
+  await assertBlocked(newer, 1);
+  assert.deepEqual(snapshot(), resumed);
+  t.mock.timers.setTime(start + 80_000);
+  assertAllowed(await resolveLink(proxyPort, newer, links[0]), links[0], 299, 60);
+  const reopened = snapshot();
+  await assertBlocked(older, 40);
+  assert.deepEqual(snapshot(), reopened, 'The newer client must not reset the renewed older quota');
+  assert.deepEqual(unexpectedNetwork, []);
+  assert.equal(config.trustProxy, 1, 'Production proxy settings must remain unchanged');
 });
 
 test('address-restricted trust accepts the named proxy but ignores forwarded headers from an untrusted peer', { timeout: 20000 }, async () => {

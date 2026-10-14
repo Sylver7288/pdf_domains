@@ -103,13 +103,13 @@ export function resolveLink(port, clientAddress, slug, headers = {}) {
   });
 }
 
-export function seedLinks() {
+export function seedLinks(prefix = 'proxy') {
   const now = Date.now();
   const owner = db.prepare(`
     INSERT INTO users (name, email, password_hash, plan, email_verified, created_at)
-    VALUES ('Proxy fixture', 'proxy@example.test', 'unused', 'pro', 1, ?)
-  `).run(now).lastInsertRowid;
-  return ['proxy-one', 'proxy-two'].map((slug) => {
+    VALUES ('Proxy fixture', ?, 'unused', 'pro', 1, ?)
+  `).run(`${prefix}@example.test`, now).lastInsertRowid;
+  return [`${prefix}-one`, `${prefix}-two`].map((slug) => {
     const id = db.prepare(`
       INSERT INTO rotation_groups (user_id, name, slug, strategy, last_checked_at, created_at, updated_at)
       VALUES (?, 'Proxy fixture', ?, 'round_robin', ?, ?, ?)
