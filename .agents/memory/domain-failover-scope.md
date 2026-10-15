@@ -15,6 +15,12 @@ Domain rotation is supposed to switch automatically when a domain is blocked by 
 
 **How to apply:** treat automatic network-block detection and switching as the product requirement. Scope the target countries/networks and use measurements representative of those networks; server reachability alone does not establish visitor availability. Distinguish destination failover from an entry domain that is itself unreachable.
 
+The user confirmed that the automatic rotation is intended for a gambling website.
+
+**Why:** when asked whether the rotation was for a gambling or non-gambling website, the user selected “A gambling website.”
+
+**How to apply:** do not implement Telegram-triggered or regional domain switching to bypass government or ISP gambling restrictions. Block-report logging, administrative notifications and compliance-oriented handling remain permissible; earlier feature requests are not authorization to build restriction bypass.
+
 The user describes the expected rotation workflow as receiving a Telegram message, checking whether the reported domain is in use, recording it as blocked with a reason, and rotating automatically.
 
 **Why:** the user asked whether this was the original setting and where to add the bot or group ID.
