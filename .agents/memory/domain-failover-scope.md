@@ -27,6 +27,12 @@ The Telegram block-report source is a group and must be configurable so the user
 
 **How to apply:** do not hardcode a source group or assume the message sender is human; the user has not identified who posts the reports. Reconfigure trusted-source validation when changing groups.
 
+Use a dedicated receiving bot rather than reusing the bot read by the original script.
+
+**Why:** the user selected “Use a dedicated bot.”
+
+**How to apply:** keep incoming-report bot setup separate from outgoing alerts and avoid competing readers on an existing bot.
+
 The target countries are India, Indonesia, Vietnam and Malaysia, and countries must be selectable.
 
 **Why:** the user named these four countries and said “make it country have to be selected.”
