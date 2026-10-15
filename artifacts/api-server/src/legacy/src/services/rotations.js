@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
+import { randomBytes } from 'node:crypto';
 import pino from 'pino';
 import { db } from '../db.js';
 import { config, emailEnabled } from '../config.js';
@@ -9,7 +10,7 @@ import { hasFailoverAccess, limitsFor } from '../plans.js';
 import { getAlertSettings } from './domains.js';
 import { sendMail } from './mailer.js';
 import { escapeTelegram, sendTelegram } from './telegram.js';
-import { ApiError, badRequest, notFound } from '../lib/errors.js';
+import { ApiError, badRequest, conflict, notFound } from '../lib/errors.js';
 
 export function assertFailoverAccess(user) {
   if (!hasFailoverAccess(user)) {
@@ -79,7 +80,7 @@ export function normalizeTargetUrl(raw) {
   return url.toString();
 }
 
-// Draft configuration only: saving a hostname does not claim ownership or route traffic.
+// Saving a hostname alone never claims ownership.
 export function normalizeEntryDomain(raw) {
   if (raw == null || raw.trim() === '') return null;
   const hostname = raw.trim().toLowerCase().replace(/\.$/, '');
@@ -195,6 +196,17 @@ function groupView(row) {
   return {
     monitoringCountries: JSON.parse(row.monitoring_countries || '[]'),
     entryDomain: row.entry_domain || null,
+    entryDomainStatus: !row.entry_domain ? 'not_configured' : row.entry_domain_verified_at != null ? 'verified' :
+      row.entry_domain_token && row.entry_domain_expires_at > Date.now() ? 'pending' : 'unverified',
+    entryDomainVerifiedAt: iso(row.entry_domain_verified_at),
+    entryDomainHostingStatus: 'not_connected',
+    entryDomainChallenge: row.entry_domain && row.entry_domain_token && row.entry_domain_expires_at > Date.now() &&
+      row.entry_domain_verified_at == null ? {
+        recordName: `_pdfgenius-verification.${row.entry_domain}`,
+        recordType: 'TXT',
+        recordValue: `pdfgenius-verification=${row.entry_domain_token}`,
+        expiresAt: iso(row.entry_domain_expires_at),
+      } : null,
     id: Number(row.id),
     name: row.name,
     slug: row.slug,
@@ -410,10 +422,10 @@ export async function runRotationMonitor({ now = Date.now() } = {}) {
   return monitorRun;
 }
 
-export function resolveRotationLink(slug) {
+function resolveGroup(selectGroup) {
   const resolution = db.transaction(() => {
-    const group = db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE AND enabled = 1').get(slug);
-    if (!group) return null;
+    const group = selectGroup();
+    if (!group || !group.enabled) return null;
     const owner = db.prepare('SELECT plan, role, status FROM users WHERE id = ?').get(group.user_id);
     if (!hasFailoverAccess(owner) || owner.status !== 'active' || group.last_checked_at == null) return null;
     const checkInterval = owner.role === 'admin' ? 5 : limitsFor(owner.plan).failoverCheckIntervalMinutes;
@@ -435,4 +447,93 @@ export function resolveRotationLink(slug) {
   }).immediate();
   if (!resolution) throw notFound('This failover link is unavailable because its group is disabled or has no healthy targets.');
   return resolution;
+}
+export function resolveRotationLink(slug) {
+  return resolveGroup(() => db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE').get(slug));
+}
+
+export function resolveVerifiedEntryDomain(hostname) {
+  const normalized = normalizeEntryDomain(hostname);
+  if (!normalized) throw notFound('This entry domain is unavailable.');
+  return resolveGroup(() => db.prepare(`SELECT * FROM rotation_groups
+    WHERE entry_domain = ? COLLATE NOCASE AND entry_domain_verified_at IS NOT NULL`).get(normalized));
+}
+
+export function startEntryDomainVerification(groupId, userId) {
+  db.transaction(() => {
+    eligibleOwner(userId);
+    const group = getRotationGroup(groupId, userId);
+    if (!group.entry_domain) throw badRequest('Save an entry domain first.', 'ENTRY_DOMAIN_REQUIRED');
+    if (`_pdfgenius-verification.${group.entry_domain}`.length > 253) {
+      throw badRequest('This hostname is too long for the verification TXT record. Use a shorter entry hostname.', 'INVALID_ENTRY_DOMAIN');
+    }
+    db.prepare(`UPDATE rotation_groups SET entry_domain_token = ?, entry_domain_expires_at = ?,
+      entry_domain_verified_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?`)
+      .run(randomBytes(32).toString('hex'), Date.now() + 24 * 60 * MINUTE, Date.now(), groupId, userId);
+  }).immediate();
+  return getRotationDetail(groupId, userId);
+}
+
+export async function verifyEntryDomain(groupId, userId) {
+  eligibleOwner(userId);
+  const snapshot = getRotationGroup(groupId, userId);
+  if (!snapshot.entry_domain || !snapshot.entry_domain_token || snapshot.entry_domain_expires_at <= Date.now()) {
+    throw badRequest('Generate a fresh verification record first.', 'ENTRY_CHALLENGE_EXPIRED');
+  }
+  // An independent resolver bounds work and can be cancelled on timeout.
+  const resolver = new dns.Resolver({ timeout: 2000, tries: 1 });
+  let timer;
+  let records;
+  try {
+    records = await Promise.race([
+      resolver.resolveTxt(`_pdfgenius-verification.${snapshot.entry_domain}`),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => { resolver.cancel(); reject(new Error('DNS timeout')); }, 4500);
+      }),
+    ]);
+  } catch {
+    throw badRequest('The verification TXT record could not be read. Check DNS and try again.', 'ENTRY_DNS_NOT_READY');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!records.some((parts) => parts.join('') === `pdfgenius-verification=${snapshot.entry_domain_token}`)) {
+    throw badRequest('The current verification TXT value was not found. Check DNS and try again.', 'ENTRY_PROOF_MISMATCH');
+  }
+  db.transaction(() => {
+    eligibleOwner(userId);
+    const current = getRotationGroup(groupId, userId);
+    // Random challenge identity survives neither edit-away-and-back nor reissue.
+    if (current.entry_domain !== snapshot.entry_domain || current.entry_domain_token !== snapshot.entry_domain_token ||
+        current.entry_domain_expires_at <= Date.now()) {
+      throw conflict('The domain or challenge changed. Start verification again.', 'ENTRY_CHALLENGE_CHANGED');
+    }
+    if (db.prepare(`SELECT id FROM rotation_groups WHERE entry_domain = ? COLLATE NOCASE
+      AND entry_domain_verified_at IS NOT NULL AND id != ?`).get(current.entry_domain, groupId)) {
+      throw conflict('This domain already has a verified claim. Its current group must remove it first.', 'ENTRY_DOMAIN_CLAIMED');
+    }
+    db.prepare(`UPDATE rotation_groups SET entry_domain_verified_at = ?, updated_at = ?
+      WHERE id = ? AND user_id = ?`).run(Date.now(), Date.now(), groupId, userId);
+  }).immediate();
+  return getRotationDetail(groupId, userId);
+}
+
+export function entryHostFromRequest(req) {
+  const authority = req.headers.host;
+  if (typeof authority !== 'string' || !/^[a-zA-Z0-9.-]+(?::(?:80|443))?$/.test(authority)) {
+    throw badRequest('A valid original Host header is required.', 'INVALID_ENTRY_HOST');
+  }
+  return normalizeEntryDomain(authority.replace(/:(80|443)$/, ''));
+}
+
+function eligibleOwner(userId) {
+  const user = db.prepare('SELECT plan, role, status FROM users WHERE id = ?').get(userId);
+  assertFailoverAccess(user);
+  if (user.status !== 'active') throw new ApiError(403, 'ACCOUNT_BLOCKED', 'This account is not active.');
+}
+
+export function previewEntryDomain(groupId, userId) {
+  eligibleOwner(userId);
+  const group = getRotationGroup(groupId, userId);
+  if (!group.entry_domain || group.entry_domain_verified_at == null) throw notFound('Verify this entry domain first.');
+  return resolveVerifiedEntryDomain(group.entry_domain);
 }

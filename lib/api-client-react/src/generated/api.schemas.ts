@@ -36,14 +36,54 @@ export const RotationGroupMonitoringCountriesItem = {
   MY: 'MY',
 } as const;
 
+export type RotationGroupEntryDomainStatus = typeof RotationGroupEntryDomainStatus[keyof typeof RotationGroupEntryDomainStatus];
+
+
+export const RotationGroupEntryDomainStatus = {
+  not_configured: 'not_configured',
+  unverified: 'unverified',
+  pending: 'pending',
+  verified: 'verified',
+} as const;
+
+/**
+ * Preview never asserts that live hosting or DNS ingress is connected.
+ */
+export type RotationGroupEntryDomainHostingStatus = typeof RotationGroupEntryDomainHostingStatus[keyof typeof RotationGroupEntryDomainHostingStatus];
+
+
+export const RotationGroupEntryDomainHostingStatus = {
+  not_connected: 'not_connected',
+} as const;
+
+export type EntryDomainChallengeRecordType = typeof EntryDomainChallengeRecordType[keyof typeof EntryDomainChallengeRecordType];
+
+
+export const EntryDomainChallengeRecordType = {
+  TXT: 'TXT',
+} as const;
+
+export interface EntryDomainChallenge {
+  recordName: string;
+  recordType: EntryDomainChallengeRecordType;
+  recordValue: string;
+  expiresAt: string;
+}
+
 export interface RotationGroup {
   /** Selected countries for regional monitoring setup; selection alone does not activate regional checks. */
   monitoringCountries: RotationGroupMonitoringCountriesItem[];
   /**
-     * Optional entry hostname saved for later setup, not a live domain connection.
+     * Optional entry hostname; saving alone does not verify ownership or connect hosting.
      * @nullable
      */
-  entryDomain?: string | null;
+  entryDomain: string | null;
+  entryDomainStatus: RotationGroupEntryDomainStatus;
+  /** @nullable */
+  entryDomainVerifiedAt: string | null;
+  /** Preview never asserts that live hosting or DNS ingress is connected. */
+  entryDomainHostingStatus: RotationGroupEntryDomainHostingStatus;
+  entryDomainChallenge: EntryDomainChallenge | null;
   id: number;
   name: string;
   slug: string;
@@ -214,4 +254,14 @@ export interface RotationResolution {
   groupName: string;
   destinationUrl: string;
 }
+
+export type ApiErrorResponseError = {
+  code?: string;
+  message?: string;
+};
+
+export type ApiErrorResponse = {
+  ok?: boolean;
+  error?: ApiErrorResponseError;
+};
 

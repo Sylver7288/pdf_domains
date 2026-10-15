@@ -23,10 +23,16 @@ import {
   UpdateRotationTargetBody,
   UpdateRotationTargetParams,
   UpdateRotationTargetResponse,
+  StartEntryDomainVerificationParams,
+  StartEntryDomainVerificationResponse,
+  VerifyEntryDomainParams,
+  VerifyEntryDomainResponse,
+  PreviewEntryDomainParams,
+  PreviewEntryDomainResponse,
 } from '@workspace/api-zod';
 import pino from 'pino';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
-import { rotationCheckLimiter, rotationResolveLimiter } from '../middleware/security.js';
+import { rotationCheckLimiter, rotationResolveLimiter, entryVerificationLimiter } from '../middleware/security.js';
 import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../lib/errors.js';
 import { db } from '../db.js';
 import {
@@ -40,10 +46,22 @@ import {
   normalizeEntryDomain,
   normalizeTargetUrl,
   resolveRotationLink,
+  entryHostFromRequest,
+  resolveVerifiedEntryDomain,
+  startEntryDomainVerification,
+  verifyEntryDomain,
+  previewEntryDomain,
 } from '../services/rotations.js';
 
 export const rotationsRouter = express.Router();
 const logger = pino();
+
+rotationsRouter.get('/entry', rotationResolveLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = resolveVerifiedEntryDomain(entryHostFromRequest(req));
+  // Empty response avoids exposing user-controlled values in an HTML body.
+  res.status(302).setHeader('Location', result.destinationUrl).end();
+});
 
 rotationsRouter.get('/r/:slug', rotationResolveLimiter, (req, res) => {
   const { slug } = ResolveRotationLinkParams.parse({ slug: req.params.slug });
@@ -70,7 +88,7 @@ function targetParams(req, schema) {
 }
 
 function ownGroup(id, userId) {
-  const row = db.prepare('SELECT id, user_id, name, slug FROM rotation_groups WHERE id = ? AND user_id = ?').get(id, userId);
+  const row = db.prepare('SELECT * FROM rotation_groups WHERE id = ? AND user_id = ?').get(id, userId);
   if (!row) throw notFound('That failover group is not in your account.');
   return row;
 }
@@ -106,7 +124,6 @@ function uniqueTargets(targets) {
 }
 
 function selectedCountries(countries) {
-  // Keep this validation explicit as not all schema generators enforce uniqueItems.
   if (!Array.isArray(countries) || countries.length < 1 || countries.length > 4 ||
       countries.some((country) => !['IN', 'ID', 'VN', 'MY'].includes(country)) ||
       new Set(countries).size !== countries.length) {
@@ -175,7 +192,14 @@ manage.patch('/:groupId', (req, res) => {
   const fields = [];
   const values = [];
   if (body.monitoringCountries !== undefined) { fields.push('monitoring_countries = ?'); values.push(selectedCountries(body.monitoringCountries)); }
-  if (body.entryDomain !== undefined) { fields.push('entry_domain = ?'); values.push(normalizeEntryDomain(body.entryDomain)); }
+  if (body.entryDomain !== undefined) {
+    const hostname = normalizeEntryDomain(body.entryDomain);
+    fields.push('entry_domain = ?');
+    values.push(hostname);
+    if (hostname !== group.entry_domain) {
+      fields.push('entry_domain_token = NULL', 'entry_domain_expires_at = NULL', 'entry_domain_verified_at = NULL');
+    }
+  }
   if (body.name !== undefined) { fields.push('name = ?'); values.push(body.name.trim()); }
   if (body.strategy !== undefined) { fields.push('strategy = ?'); values.push(body.strategy); }
   if (body.enabled !== undefined) { fields.push('enabled = ?'); values.push(body.enabled ? 1 : 0); }
@@ -281,6 +305,21 @@ manage.post('/:groupId/check', rotationCheckLimiter, asyncHandler(async (req, re
   const result = await checkRotationGroup(id, req.user.id);
   res.json(CheckRotationGroupResponse.parse(result));
 }));
+
+manage.post('/:groupId/entry-domain/verification', requireVerified, entryVerificationLimiter, (req, res) => {
+  const id = groupId(req, StartEntryDomainVerificationParams);
+  res.json(StartEntryDomainVerificationResponse.parse(startEntryDomainVerification(id, req.user.id)));
+});
+
+manage.post('/:groupId/entry-domain/verify', requireVerified, entryVerificationLimiter, asyncHandler(async (req, res) => {
+  const id = groupId(req, VerifyEntryDomainParams);
+  res.json(VerifyEntryDomainResponse.parse(await verifyEntryDomain(id, req.user.id)));
+}));
+
+manage.post('/:groupId/entry-domain/preview', (req, res) => {
+  const id = groupId(req, PreviewEntryDomainParams);
+  res.json(PreviewEntryDomainResponse.parse(previewEntryDomain(id, req.user.id)));
+});
 
 manage.get('/:groupId/checks', (req, res) => {
   const id = groupId(req, ListRotationChecksParams);

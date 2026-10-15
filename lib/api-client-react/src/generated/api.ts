@@ -20,6 +20,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  ApiErrorResponse,
   HealthStatus,
   RotationCheck,
   RotationCheckResult,
@@ -59,6 +60,306 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getRedirectVerifiedEntryDomainUrl = () => {
+
+
+
+
+  return `/api/entry`
+}
+
+/**
+ * Uses only the strict Host authority, never X-Forwarded-Host or query input. Hosting ingress must preserve Host. No live hosting activation is implied.
+ * @summary Redirect the original Host to its verified group's healthy destination
+ */
+export const redirectVerifiedEntryDomain = async ( options?: Parameters<typeof customFetch>[1]): Promise<unknown> => {
+
+  return customFetch<unknown>(getRedirectVerifiedEntryDomainUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRedirectVerifiedEntryDomainQueryKey = () => {
+    return [
+    `/api/entry`
+    ] as const;
+    }
+
+
+export const getRedirectVerifiedEntryDomainQueryOptions = <TData = Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>, TError = ErrorType<void | ApiErrorResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getRedirectVerifiedEntryDomainQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>> = ({ signal }) => redirectVerifiedEntryDomain({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type RedirectVerifiedEntryDomainQueryResult = NonNullable<Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>>
+export type RedirectVerifiedEntryDomainQueryError = ErrorType<void | ApiErrorResponse>
+
+
+/**
+ * @summary Redirect the original Host to its verified group's healthy destination
+ */
+
+export function useRedirectVerifiedEntryDomain<TData = Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>, TError = ErrorType<void | ApiErrorResponse>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof redirectVerifiedEntryDomain>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getRedirectVerifiedEntryDomainQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStartEntryDomainVerificationUrl = (groupId: number,) => {
+
+
+
+
+  return `/api/rotation-groups/${groupId}/entry-domain/verification`
+}
+
+/**
+ * @summary Issue a new expiring DNS TXT challenge and revoke existing verification
+ */
+export const startEntryDomainVerification = async (groupId: number, options?: Parameters<typeof customFetch>[1]): Promise<RotationDetail> => {
+
+  return customFetch<RotationDetail>(getStartEntryDomainVerificationUrl(groupId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getStartEntryDomainVerificationMutationKey = () => ['startEntryDomainVerification'] as const;
+
+export const getStartEntryDomainVerificationMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startEntryDomainVerification>>, TError,StartEntryDomainVerificationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startEntryDomainVerification>>, TError,StartEntryDomainVerificationMutationVariables, TContext> => {
+
+const mutationKey = getStartEntryDomainVerificationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startEntryDomainVerification>>, StartEntryDomainVerificationMutationVariables> = (props) => {
+          const {groupId} = props ?? {};
+
+          return  startEntryDomainVerification(groupId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartEntryDomainVerificationMutationResult = NonNullable<Awaited<ReturnType<typeof startEntryDomainVerification>>>
+
+    export type StartEntryDomainVerificationMutationError = ErrorType<ApiErrorResponse>
+    export type StartEntryDomainVerificationMutationVariables = {groupId: number}
+
+    /**
+ * @summary Issue a new expiring DNS TXT challenge and revoke existing verification
+ */
+export const useStartEntryDomainVerification = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startEntryDomainVerification>>, TError,StartEntryDomainVerificationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof startEntryDomainVerification>>,
+        TError,
+        StartEntryDomainVerificationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStartEntryDomainVerificationMutationOptions(options));
+    }
+
+export const getVerifyEntryDomainUrl = (groupId: number,) => {
+
+
+
+
+  return `/api/rotation-groups/${groupId}/entry-domain/verify`
+}
+
+/**
+ * @summary Check the current DNS TXT challenge and claim the hostname
+ */
+export const verifyEntryDomain = async (groupId: number, options?: Parameters<typeof customFetch>[1]): Promise<RotationDetail> => {
+
+  return customFetch<RotationDetail>(getVerifyEntryDomainUrl(groupId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getVerifyEntryDomainMutationKey = () => ['verifyEntryDomain'] as const;
+
+export const getVerifyEntryDomainMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyEntryDomain>>, TError,VerifyEntryDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyEntryDomain>>, TError,VerifyEntryDomainMutationVariables, TContext> => {
+
+const mutationKey = getVerifyEntryDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyEntryDomain>>, VerifyEntryDomainMutationVariables> = (props) => {
+          const {groupId} = props ?? {};
+
+          return  verifyEntryDomain(groupId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyEntryDomainMutationResult = NonNullable<Awaited<ReturnType<typeof verifyEntryDomain>>>
+
+    export type VerifyEntryDomainMutationError = ErrorType<ApiErrorResponse>
+    export type VerifyEntryDomainMutationVariables = {groupId: number}
+
+    /**
+ * @summary Check the current DNS TXT challenge and claim the hostname
+ */
+export const useVerifyEntryDomain = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyEntryDomain>>, TError,VerifyEntryDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof verifyEntryDomain>>,
+        TError,
+        VerifyEntryDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getVerifyEntryDomainMutationOptions(options));
+    }
+
+export const getPreviewEntryDomainUrl = (groupId: number,) => {
+
+
+
+
+  return `/api/rotation-groups/${groupId}/entry-domain/preview`
+}
+
+/**
+ * @summary Select a destination for the account's verified hostname without redirecting or activating hosting
+ */
+export const previewEntryDomain = async (groupId: number, options?: Parameters<typeof customFetch>[1]): Promise<RotationResolution> => {
+
+  return customFetch<RotationResolution>(getPreviewEntryDomainUrl(groupId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPreviewEntryDomainMutationKey = () => ['previewEntryDomain'] as const;
+
+export const getPreviewEntryDomainMutationOptions = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewEntryDomain>>, TError,PreviewEntryDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewEntryDomain>>, TError,PreviewEntryDomainMutationVariables, TContext> => {
+
+const mutationKey = getPreviewEntryDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewEntryDomain>>, PreviewEntryDomainMutationVariables> = (props) => {
+          const {groupId} = props ?? {};
+
+          return  previewEntryDomain(groupId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewEntryDomainMutationResult = NonNullable<Awaited<ReturnType<typeof previewEntryDomain>>>
+
+    export type PreviewEntryDomainMutationError = ErrorType<ApiErrorResponse>
+    export type PreviewEntryDomainMutationVariables = {groupId: number}
+
+    /**
+ * @summary Select a destination for the account's verified hostname without redirecting or activating hosting
+ */
+export const usePreviewEntryDomain = <TError = ErrorType<ApiErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewEntryDomain>>, TError,PreviewEntryDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof previewEntryDomain>>,
+        TError,
+        PreviewEntryDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewEntryDomainMutationOptions(options));
+    }
 
 export const getHealthCheckUrl = () => {
 

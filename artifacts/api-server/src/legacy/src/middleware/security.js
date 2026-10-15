@@ -83,5 +83,6 @@ export const passwordLimiter = limiter({ windowMs: 15 * 60 * 1000, limit: 8, key
 export const emailLimiter = limiter({ windowMs: 60 * 60 * 1000, limit: 8, message: 'Too many email requests from this network. Please try again in an hour.' });
 export const domainLookupLimiter = limiter({ windowMs: 60 * 1000, limit: 30, keyByUser: true, message: 'You are checking domains very quickly. Please wait a minute and try again.' });
 export const rotationCheckLimiter = limiter({ windowMs: 60 * 1000, limit: 30, keyByUser: true, message: 'You are checking failover targets very quickly. Please wait a minute and try again.' });
+export const entryVerificationLimiter = limiter({ windowMs: 60 * 1000, limit: 10, keyByUser: true, message: 'You are verifying entry domains very quickly. Please wait a minute and try again.' });
 export const rotationResolveLimiter = limiter({ windowMs: 60 * 1000, limit: 300, message: 'This failover link is receiving too many requests. Please try again shortly.' });
 export const tokenLimiter =limiter({ windowMs: 60 * 60 * 1000, limit: 30, message: 'Too many attempts. Please try again later.' });

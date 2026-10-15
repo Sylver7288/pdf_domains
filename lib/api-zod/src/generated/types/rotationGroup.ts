@@ -5,6 +5,9 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { EntryDomainChallenge } from './entryDomainChallenge';
+import type { RotationGroupEntryDomainHostingStatus } from './rotationGroupEntryDomainHostingStatus';
+import type { RotationGroupEntryDomainStatus } from './rotationGroupEntryDomainStatus';
 import type { RotationGroupMonitoringCountriesItem } from './rotationGroupMonitoringCountriesItem';
 import type { RotationStrategy } from './rotationStrategy';
 
@@ -12,10 +15,16 @@ export interface RotationGroup {
   /** Selected countries for regional monitoring setup; selection alone does not activate regional checks. */
   monitoringCountries: RotationGroupMonitoringCountriesItem[];
   /**
-     * Optional entry hostname saved for later setup, not a live domain connection.
+     * Optional entry hostname; saving alone does not verify ownership or connect hosting.
      * @nullable
      */
-  entryDomain?: string | null;
+  entryDomain: string | null;
+  entryDomainStatus: RotationGroupEntryDomainStatus;
+  /** @nullable */
+  entryDomainVerifiedAt: Date | null;
+  /** Preview never asserts that live hosting or DNS ingress is connected. */
+  entryDomainHostingStatus: RotationGroupEntryDomainHostingStatus;
+  entryDomainChallenge: EntryDomainChallenge | null;
   id: number;
   name: string;
   slug: string;

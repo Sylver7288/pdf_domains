@@ -37,8 +37,8 @@ export const network = {
   unexpected: [],
 };
 
-// No real DNS or outbound HTTP is possible, even for accidentally unconfigured
-// fixtures. Native transport mocks leave the actual checker and SSRF filter intact.
+const localRequest = http.request;
+// Prevent real DNS work; destination fixtures remain mandatory.
 mock.method(dns, 'lookup', async (hostname, options) => {
   network.lookups.push({ hostname, options });
   const value = network.records.get(hostname);
@@ -168,6 +168,31 @@ export function user({ plan = 'pro', role = 'user', verified = true } = {}) {
 }
 
 export async function api(method, pathname, { actor, body, headers = {}, cookie = false } = {}) {
+  if (headers.host) {
+    return new Promise((resolve, reject) => {
+      const request = localRequest(`${origin}/api${pathname}`, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          'x-requested-with': 'pdfgenius',
+          ...(actor ? { authorization: `Bearer ${actor.token}` } : {}),
+          ...headers,
+        },
+      }, (response) => {
+        let text = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => { text += chunk; });
+        response.on('end', () => resolve({
+          status: response.statusCode,
+          body: text ? JSON.parse(text) : null,
+          headers: new Headers(response.headers),
+        }));
+      });
+      request.on('error', reject);
+      request.setTimeout(5000, () => request.destroy(new Error('Local API request timed out')));
+      request.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+  }
   const response = await fetch(`${origin}/api${pathname}`, {
     method,
     headers: {

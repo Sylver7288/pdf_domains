@@ -13,6 +13,95 @@ tags:
   - name: rotations
     description: Account-owned domain failover groups
 paths:
+  /entry:
+    get:
+      operationId: redirectVerifiedEntryDomain
+      tags: [rotations]
+      summary: Redirect the original Host to its verified group's healthy destination
+      description: Uses only the strict Host authority, never X-Forwarded-Host or query input. Hosting ingress must preserve Host. No live hosting activation is implied.
+      responses:
+        "302":
+          description: Healthy destination selected
+          headers:
+            Location:
+              schema: { type: string }
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "429":
+          $ref: "#/components/responses/ApiError"
+  /rotation-groups/{groupId}/entry-domain/verification:
+    post:
+      operationId: startEntryDomainVerification
+      tags: [rotations]
+      summary: Issue a new expiring DNS TXT challenge and revoke existing verification
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Challenge ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationDetail" }
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "429":
+          $ref: "#/components/responses/ApiError"
+  /rotation-groups/{groupId}/entry-domain/verify:
+    post:
+      operationId: verifyEntryDomain
+      tags: [rotations]
+      summary: Check the current DNS TXT challenge and claim the hostname
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Ownership verified; hosting still requires separate setup
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationDetail" }
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "409":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "429":
+          $ref: "#/components/responses/ApiError"
+  /rotation-groups/{groupId}/entry-domain/preview:
+    post:
+      operationId: previewEntryDomain
+      tags: [rotations]
+      summary: Select a destination for the account's verified hostname without redirecting or activating hosting
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Routing preview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RotationResolution" }
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "404":
+          $ref: "#/components/responses/ApiError"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "429":
+          $ref: "#/components/responses/ApiError"
   /healthz:
     get:
       operationId: healthCheck
@@ -234,6 +323,20 @@ paths:
         "404":
           description: No active group or healthy target exists
 components:
+  responses:
+    ApiError:
+      description: Request rejected
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean }
+              error:
+                type: object
+                properties:
+                  code: { type: string }
+                  message: { type: string }
   parameters:
     GroupId:
       name: groupId
@@ -274,7 +377,21 @@ components:
             enum: [IN, ID, VN, MY]
         entryDomain:
           type: ["string", "null"]
-          description: Optional entry hostname saved for later setup, not a live domain connection.
+          description: Optional entry hostname; saving alone does not verify ownership or connect hosting.
+        entryDomainStatus:
+          type: string
+          enum: [not_configured, unverified, pending, verified]
+        entryDomainVerifiedAt:
+          type: ["string", "null"]
+          format: date-time
+        entryDomainHostingStatus:
+          type: string
+          enum: [not_connected]
+          description: Preview never asserts that live hosting or DNS ingress is connected.
+        entryDomainChallenge:
+          oneOf:
+            - $ref: "#/components/schemas/EntryDomainChallenge"
+            - type: "null"
         id:
           type: integer
         name:
@@ -305,6 +422,11 @@ components:
         - id
         - name
         - slug
+        - entryDomain
+        - entryDomainStatus
+        - entryDomainVerifiedAt
+        - entryDomainHostingStatus
+        - entryDomainChallenge
         - strategy
         - enabled
         - targetCount
@@ -313,6 +435,14 @@ components:
         - lastCheckedAt
         - createdAt
         - updatedAt
+    EntryDomainChallenge:
+      type: object
+      required: [recordName, recordType, recordValue, expiresAt]
+      properties:
+        recordName: { type: string }
+        recordType: { type: string, enum: [TXT] }
+        recordValue: { type: string }
+        expiresAt: { type: string, format: date-time }
     RotationTarget:
       type: object
       properties:
@@ -532,4 +662,3 @@ components:
           type: string
           format: uri
       required: [groupName, destinationUrl]
-

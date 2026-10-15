@@ -9,6 +9,149 @@ import * as zod from 'zod';
 
 
 /**
+ * Uses only the strict Host authority, never X-Forwarded-Host or query input. Hosting ingress must preserve Host. No live hosting activation is implied.
+ * @summary Redirect the original Host to its verified group's healthy destination
+ */
+export const RedirectVerifiedEntryDomainResponse = zod.void()
+
+
+/**
+ * @summary Issue a new expiring DNS TXT challenge and revoke existing verification
+ */
+
+
+
+export const StartEntryDomainVerificationParams = zod.object({
+  "groupId": zod.coerce.number().int().min(1)
+})
+
+export const StartEntryDomainVerificationResponse = zod.object({
+  "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
+  "id": zod.number().int(),
+  "name": zod.string(),
+  "slug": zod.string(),
+  "strategy": zod.enum(['round_robin', 'priority']),
+  "enabled": zod.boolean(),
+  "targetCount": zod.number().int(),
+  "healthyTargetCount": zod.number().int(),
+  "activeTargetId": zod.number().int().nullable(),
+  "lastCheckedAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+}),
+  "targets": zod.array(zod.object({
+  "id": zod.number().int(),
+  "url": zod.string().url(),
+  "label": zod.string(),
+  "priority": zod.number().int(),
+  "enabled": zod.boolean(),
+  "health": zod.enum(['unknown', 'healthy', 'unhealthy']),
+  "httpStatus": zod.number().int().nullable(),
+  "responseTimeMs": zod.number().int().nullable(),
+  "lastCheckedAt": zod.coerce.date().nullable(),
+  "lastError": zod.string().nullable()
+})),
+  "checks": zod.array(zod.object({
+  "id": zod.number().int(),
+  "targetId": zod.number().int(),
+  "targetUrl": zod.string().url(),
+  "health": zod.enum(['unknown', 'healthy', 'unhealthy']),
+  "httpStatus": zod.number().int().nullable(),
+  "responseTimeMs": zod.number().int().nullable(),
+  "checkedAt": zod.coerce.date(),
+  "error": zod.string().nullable()
+}))
+})
+
+
+/**
+ * @summary Check the current DNS TXT challenge and claim the hostname
+ */
+
+
+
+export const VerifyEntryDomainParams = zod.object({
+  "groupId": zod.coerce.number().int().min(1)
+})
+
+export const VerifyEntryDomainResponse = zod.object({
+  "group": zod.object({
+  "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
+  "id": zod.number().int(),
+  "name": zod.string(),
+  "slug": zod.string(),
+  "strategy": zod.enum(['round_robin', 'priority']),
+  "enabled": zod.boolean(),
+  "targetCount": zod.number().int(),
+  "healthyTargetCount": zod.number().int(),
+  "activeTargetId": zod.number().int().nullable(),
+  "lastCheckedAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+}),
+  "targets": zod.array(zod.object({
+  "id": zod.number().int(),
+  "url": zod.string().url(),
+  "label": zod.string(),
+  "priority": zod.number().int(),
+  "enabled": zod.boolean(),
+  "health": zod.enum(['unknown', 'healthy', 'unhealthy']),
+  "httpStatus": zod.number().int().nullable(),
+  "responseTimeMs": zod.number().int().nullable(),
+  "lastCheckedAt": zod.coerce.date().nullable(),
+  "lastError": zod.string().nullable()
+})),
+  "checks": zod.array(zod.object({
+  "id": zod.number().int(),
+  "targetId": zod.number().int(),
+  "targetUrl": zod.string().url(),
+  "health": zod.enum(['unknown', 'healthy', 'unhealthy']),
+  "httpStatus": zod.number().int().nullable(),
+  "responseTimeMs": zod.number().int().nullable(),
+  "checkedAt": zod.coerce.date(),
+  "error": zod.string().nullable()
+}))
+})
+
+
+/**
+ * @summary Select a destination for the account's verified hostname without redirecting or activating hosting
+ */
+
+
+
+export const PreviewEntryDomainParams = zod.object({
+  "groupId": zod.coerce.number().int().min(1)
+})
+
+export const PreviewEntryDomainResponse = zod.object({
+  "groupName": zod.string(),
+  "destinationUrl": zod.string().url()
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */
@@ -28,7 +171,16 @@ export const GetRotationSummaryResponse = zod.object({
   "checksToday": zod.number().int(),
   "groups": zod.array(zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -59,7 +211,16 @@ export const GetRotationSummaryResponse = zod.object({
  */
 export const ListRotationGroupsResponseItem = zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -117,7 +278,16 @@ export const CreateRotationGroupBody = zod.object({
 export const CreateRotationGroupResponse = zod.object({
   "group": zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -168,7 +338,16 @@ export const GetRotationGroupParams = zod.object({
 export const GetRotationGroupResponse = zod.object({
   "group": zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -235,7 +414,16 @@ export const UpdateRotationGroupBody = zod.object({
 export const UpdateRotationGroupResponse = zod.object({
   "group": zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -314,7 +502,16 @@ export const AddRotationTargetBody = zod.object({
 export const AddRotationTargetResponse = zod.object({
   "group": zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),
@@ -382,7 +579,16 @@ export const UpdateRotationTargetBody = zod.object({
 export const UpdateRotationTargetResponse = zod.object({
   "group": zod.object({
   "monitoringCountries": zod.array(zod.enum(['IN', 'ID', 'VN', 'MY'])).describe('Selected countries for regional monitoring setup; selection alone does not activate regional checks.'),
-  "entryDomain": zod.string().nullish().describe('Optional entry hostname saved for later setup, not a live domain connection.'),
+  "entryDomain": zod.string().nullable().describe('Optional entry hostname; saving alone does not verify ownership or connect hosting.'),
+  "entryDomainStatus": zod.enum(['not_configured', 'unverified', 'pending', 'verified']),
+  "entryDomainVerifiedAt": zod.coerce.date().nullable(),
+  "entryDomainHostingStatus": zod.enum(['not_connected']).describe('Preview never asserts that live hosting or DNS ingress is connected.'),
+  "entryDomainChallenge": zod.union([zod.object({
+  "recordName": zod.string(),
+  "recordType": zod.enum(['TXT']),
+  "recordValue": zod.string(),
+  "expiresAt": zod.coerce.date()
+}),zod.null()]),
   "id": zod.number().int(),
   "name": zod.string(),
   "slug": zod.string(),

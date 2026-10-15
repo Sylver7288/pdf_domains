@@ -6,11 +6,17 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './apiErrorResponse';
+export * from './apiErrorResponseError';
+export * from './entryDomainChallenge';
+export * from './entryDomainChallengeRecordType';
 export * from './healthStatus';
 export * from './rotationCheck';
 export * from './rotationCheckResult';
 export * from './rotationDetail';
 export * from './rotationGroup';
+export * from './rotationGroupEntryDomainHostingStatus';
+export * from './rotationGroupEntryDomainStatus';
 export * from './rotationGroupInput';
 export * from './rotationGroupInputMonitoringCountriesItem';
 export * from './rotationGroupMonitoringCountriesItem';

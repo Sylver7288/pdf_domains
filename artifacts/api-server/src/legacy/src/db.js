@@ -259,10 +259,25 @@ if (!db.prepare('PRAGMA table_info(rotation_groups)').all().some((c) => c.name =
   db.exec('ALTER TABLE rotation_groups ADD COLUMN entry_domain TEXT');
 }
 
-// Older groups have no selected countries; never silently choose locations for an owner.
+// Older groups keep their empty selection; never choose locations for an owner.
 if (!db.prepare('PRAGMA table_info(rotation_groups)').all().some((c) => c.name === 'monitoring_countries')) {
   db.exec("ALTER TABLE rotation_groups ADD COLUMN monitoring_countries TEXT NOT NULL DEFAULT '[]'");
 }
+
+// Draft domains remain unclaimed. Only successful ownership verification reserves
+// a hostname, atomically across all accounts; old databases start unverified.
+for (const [column, type] of [
+  ['entry_domain_token', 'TEXT'],
+  ['entry_domain_expires_at', 'INTEGER'],
+  ['entry_domain_verified_at', 'INTEGER'],
+]) {
+  if (!db.prepare('PRAGMA table_info(rotation_groups)').all().some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE rotation_groups ADD COLUMN ${column} ${type}`);
+  }
+}
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_rotation_verified_host
+  ON rotation_groups(entry_domain COLLATE NOCASE)
+  WHERE entry_domain_verified_at IS NOT NULL AND entry_domain IS NOT NULL`);
 
 if (!db.prepare('PRAGMA table_info(rotation_targets)').all().some((c) => c.name === 'destination_version')) {
   db.exec('ALTER TABLE rotation_targets ADD COLUMN destination_version INTEGER NOT NULL DEFAULT 0');
