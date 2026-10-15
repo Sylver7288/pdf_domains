@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Clock3,
-  Copy, ExternalLink, Globe2, Link2, LoaderCircle, Plus, RefreshCw, ShieldCheck,
+  Copy, ExternalLink, Globe2, Link2, LoaderCircle, Plus, RefreshCw, Send, ShieldCheck,
   SlidersHorizontal, Trash2, X,
 } from 'lucide-react';
 import {
@@ -181,7 +181,7 @@ function FailoverOverviewContent() {
   if (loading) return <div className="page"><div className="failover-skeleton"><div /><div /><div /></div></div>;
   return <div className="page failover-page">
     <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><span>Failover</span></div>
-    <PageHead title="Domain failover" subtitle="Keep important links reachable. Route visitors to a healthy destination when another one is unavailable." actions={<button type="button" className="btn btn-primary" disabled={groupLimitReached} title={groupLimitReached ? `Your plan allows up to ${maxGroups} failover group${maxGroups === 1 ? '' : 's'}.` : undefined} onClick={() => setShowCreate(true)}><Plus size={17} /> Create failover group</button>} />
+    <PageHead title="Domain failover" subtitle="Keep important links reachable. Route visitors to a healthy destination when another one is unavailable." actions={<><Link to="/domains/failover/telegram" className="btn btn-secondary" data-testid="link-telegram-reports"><Send size={16} /> Telegram reports</Link><button type="button" className="btn btn-primary" disabled={groupLimitReached} title={groupLimitReached ? `Your plan allows up to ${maxGroups} failover group${maxGroups === 1 ? '' : 's'}.` : undefined} onClick={() => setShowCreate(true)}><Plus size={17} /> Create failover group</button></>} />
     <div className="failover-healthline"><span className={`health-indicator ${healthQuery.isError ? 'is-down' : healthQuery.data ? 'is-up' : ''}`} /><span>{healthQuery.isLoading ? 'Checking service status…' : healthQuery.isError ? 'Service status unavailable' : 'Failover service operational'}</span><span className="healthline-divider" />Independent of domain expiry monitoring</div>
     <p className="failover-reachability-notice small" data-testid="text-reachability-notice"><CircleAlert size={14} /> Health checks measure server availability only. “Healthy” means a destination server responded — not that it is accessible in your selected countries. Regional block detection is not connected.</p>
     {error && <Alert kind="danger" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => { summaryQuery.refetch(); groupsQuery.refetch(); }}>Try again</button>}>{errorMessage(error, 'Failover data could not be loaded.')}</Alert>}

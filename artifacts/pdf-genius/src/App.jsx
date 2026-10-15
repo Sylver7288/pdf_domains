@@ -19,6 +19,7 @@ const Domains = lazy(() => import('./pages/app/Domains.jsx'));
 const DomainAlerts = lazy(() => import('./pages/app/DomainAlerts.jsx'));
 const FailoverOverview = lazy(() => import('./pages/app/DomainFailover.jsx').then((m) => ({ default: m.FailoverOverview })));
 const FailoverGroupDetail = lazy(() => import('./pages/app/DomainFailover.jsx').then((m) => ({ default: m.FailoverGroupDetail })));
+const TelegramReports = lazy(() => import('./pages/app/TelegramReports.jsx'));
 const PublicFailoverResolver = lazy(() => import('./pages/app/DomainFailover.jsx').then((m) => ({ default: m.PublicFailoverResolver })));
 const AdminDomains = lazy(() => import('./pages/admin/AdminDomains.jsx'));
 const AdminOverview = lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminOverview })));
@@ -60,6 +61,7 @@ export default function App() {
               <Route path="documents" element={<Documents />} />
               <Route path="domains" element={<Domains />} />
               <Route path="domains/failover" element={<FailoverOverview />} />
+              <Route path="domains/failover/telegram" element={<TelegramReports />} />
               <Route path="domains/failover/:groupId" element={<FailoverGroupDetail />} />
               <Route path="domains/alerts" element={<DomainAlerts />} />
               <Route path="billing" element={<Billing />} />

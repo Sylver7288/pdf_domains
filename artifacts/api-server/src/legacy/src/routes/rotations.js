@@ -1,4 +1,5 @@
 import express from 'express';
+import { telegramReportsRouter } from './telegramReports.js';
 import {
   AddRotationTargetBody,
   AddRotationTargetParams,
@@ -54,6 +55,7 @@ import {
 } from '../services/rotations.js';
 
 export const rotationsRouter = express.Router();
+rotationsRouter.use('/telegram-reports', telegramReportsRouter);
 const logger = pino();
 
 rotationsRouter.get('/entry', rotationResolveLimiter, (req, res) => {

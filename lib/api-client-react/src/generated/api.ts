@@ -31,7 +31,11 @@ import type {
   RotationResolution,
   RotationSummary,
   RotationTargetInput,
-  RotationTargetUpdate
+  RotationTargetUpdate,
+  TelegramBlockReport,
+  TelegramReportPollResult,
+  TelegramReportSettings,
+  TelegramReportSettingsInput
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -359,6 +363,366 @@ export const usePreviewEntryDomain = <TError = ErrorType<ApiErrorResponse>,
         TContext
       > => {
       return useMutation(getPreviewEntryDomainMutationOptions(options));
+    }
+
+export const getGetTelegramReportSettingsUrl = () => {
+
+
+
+
+  return `/api/telegram-reports/settings`
+}
+
+export const getTelegramReportSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<TelegramReportSettings> => {
+
+  return customFetch<TelegramReportSettings>(getGetTelegramReportSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTelegramReportSettingsQueryKey = () => {
+    return [
+    `/api/telegram-reports/settings`
+    ] as const;
+    }
+
+
+export const getGetTelegramReportSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getTelegramReportSettings>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTelegramReportSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTelegramReportSettingsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTelegramReportSettings>>> = ({ signal }) => getTelegramReportSettings({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTelegramReportSettings>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetTelegramReportSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getTelegramReportSettings>>>
+export type GetTelegramReportSettingsQueryError = ErrorType<unknown>
+
+
+
+export function useGetTelegramReportSettings<TData = Awaited<ReturnType<typeof getTelegramReportSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTelegramReportSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetTelegramReportSettingsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveTelegramReportSettingsUrl = () => {
+
+
+
+
+  return `/api/telegram-reports/settings`
+}
+
+export const saveTelegramReportSettings = async (telegramReportSettingsInput: TelegramReportSettingsInput, options?: Parameters<typeof customFetch>[1]): Promise<TelegramReportSettings> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<TelegramReportSettings>(getSaveTelegramReportSettingsUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(telegramReportSettingsInput)
+  }
+);}
+
+
+
+
+
+export const getSaveTelegramReportSettingsMutationKey = () => ['saveTelegramReportSettings'] as const;
+
+export const getSaveTelegramReportSettingsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveTelegramReportSettings>>, TError,SaveTelegramReportSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveTelegramReportSettings>>, TError,SaveTelegramReportSettingsMutationVariables, TContext> => {
+
+const mutationKey = getSaveTelegramReportSettingsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveTelegramReportSettings>>, SaveTelegramReportSettingsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  saveTelegramReportSettings(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveTelegramReportSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof saveTelegramReportSettings>>>
+    export type SaveTelegramReportSettingsMutationBody = BodyType<TelegramReportSettingsInput>
+    export type SaveTelegramReportSettingsMutationError = ErrorType<unknown>
+    export type SaveTelegramReportSettingsMutationVariables = {data: BodyType<TelegramReportSettingsInput>}
+
+    export const useSaveTelegramReportSettings = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveTelegramReportSettings>>, TError,SaveTelegramReportSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof saveTelegramReportSettings>>,
+        TError,
+        SaveTelegramReportSettingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveTelegramReportSettingsMutationOptions(options));
+    }
+
+export const getDisconnectTelegramReportsUrl = () => {
+
+
+
+
+  return `/api/telegram-reports/settings`
+}
+
+export const disconnectTelegramReports = async ( options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDisconnectTelegramReportsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDisconnectTelegramReportsMutationKey = () => ['disconnectTelegramReports'] as const;
+
+export const getDisconnectTelegramReportsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectTelegramReports>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof disconnectTelegramReports>>, TError,void, TContext> => {
+
+const mutationKey = getDisconnectTelegramReportsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof disconnectTelegramReports>>, void> = () => {
+
+
+          return  disconnectTelegramReports(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DisconnectTelegramReportsMutationResult = NonNullable<Awaited<ReturnType<typeof disconnectTelegramReports>>>
+
+    export type DisconnectTelegramReportsMutationError = ErrorType<unknown>
+
+
+    export const useDisconnectTelegramReports = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disconnectTelegramReports>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof disconnectTelegramReports>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getDisconnectTelegramReportsMutationOptions(options));
+    }
+
+export const getListTelegramReportsUrl = () => {
+
+
+
+
+  return `/api/telegram-reports`
+}
+
+export const listTelegramReports = async ( options?: Parameters<typeof customFetch>[1]): Promise<TelegramBlockReport[]> => {
+
+  return customFetch<TelegramBlockReport[]>(getListTelegramReportsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListTelegramReportsQueryKey = () => {
+    return [
+    `/api/telegram-reports`
+    ] as const;
+    }
+
+
+export const getListTelegramReportsQueryOptions = <TData = Awaited<ReturnType<typeof listTelegramReports>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listTelegramReports>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListTelegramReportsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listTelegramReports>>> = ({ signal }) => listTelegramReports({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTelegramReports>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListTelegramReportsQueryResult = NonNullable<Awaited<ReturnType<typeof listTelegramReports>>>
+export type ListTelegramReportsQueryError = ErrorType<unknown>
+
+
+
+export function useListTelegramReports<TData = Awaited<ReturnType<typeof listTelegramReports>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listTelegramReports>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListTelegramReportsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCheckTelegramReportsUrl = () => {
+
+
+
+
+  return `/api/telegram-reports/check`
+}
+
+export const checkTelegramReports = async ( options?: Parameters<typeof customFetch>[1]): Promise<TelegramReportPollResult> => {
+
+  return customFetch<TelegramReportPollResult>(getCheckTelegramReportsUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCheckTelegramReportsMutationKey = () => ['checkTelegramReports'] as const;
+
+export const getCheckTelegramReportsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkTelegramReports>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkTelegramReports>>, TError,void, TContext> => {
+
+const mutationKey = getCheckTelegramReportsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkTelegramReports>>, void> = () => {
+
+
+          return  checkTelegramReports(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CheckTelegramReportsMutationResult = NonNullable<Awaited<ReturnType<typeof checkTelegramReports>>>
+
+    export type CheckTelegramReportsMutationError = ErrorType<unknown>
+
+
+    export const useCheckTelegramReports = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkTelegramReports>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof checkTelegramReports>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCheckTelegramReportsMutationOptions(options));
     }
 
 export const getHealthCheckUrl = () => {

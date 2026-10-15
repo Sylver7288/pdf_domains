@@ -5,6 +5,63 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface TelegramReportSettings {
+  enabled: boolean;
+  tokenSet: boolean;
+  sourceGroupId: string;
+  trustedSenderIds: string[];
+  /** @nullable */
+  botName: string | null;
+  /** @nullable */
+  lastPolledAt: string | null;
+  /** @nullable */
+  lastError: string | null;
+}
+
+export interface TelegramReportSettingsInput {
+  /**
+     * Blank keeps the saved dedicated receiving bot token
+     * @maxLength 100
+     */
+  botToken?: string;
+  enabled: boolean;
+  /** @pattern ^-[0-9]{1,19}$ */
+  sourceGroupId: string;
+  /**
+     * @maxItems 20
+     * @items.pattern ^[0-9]{1,20}$
+     */
+  trustedSenderIds: string[];
+}
+
+export type TelegramBlockReportAlertStatus = typeof TelegramBlockReportAlertStatus[keyof typeof TelegramBlockReportAlertStatus];
+
+
+export const TelegramBlockReportAlertStatus = {
+  pending: 'pending',
+  sent: 'sent',
+  not_configured: 'not_configured',
+  failed: 'failed',
+} as const;
+
+export interface TelegramBlockReport {
+  id: number;
+  domain: string;
+  reason: string;
+  /** @nullable */
+  country: string | null;
+  sourceGroupId: string;
+  messageId: number;
+  receivedAt: string;
+  matchedGroups: string[];
+  alertStatus: TelegramBlockReportAlertStatus;
+}
+
+export interface TelegramReportPollResult {
+  importedCount: number;
+  initialized: boolean;
+}
+
 export interface HealthStatus {
   status: string;
 }

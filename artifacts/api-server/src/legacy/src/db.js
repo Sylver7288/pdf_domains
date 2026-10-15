@@ -250,6 +250,37 @@ CREATE INDEX IF NOT EXISTS idx_rotation_checks_user ON rotation_checks(user_id, 
 `);
 
 // Databases created by an earlier version get the new column. Existing accounts count as verified.
+db.exec(`
+CREATE TABLE IF NOT EXISTS telegram_report_receivers (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  token_cipher TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  bot_id TEXT NOT NULL UNIQUE,
+  bot_name TEXT,
+  source_group_id TEXT NOT NULL,
+  sender_ids TEXT NOT NULL DEFAULT '[]',
+  update_offset INTEGER NOT NULL DEFAULT 0,
+  revision TEXT NOT NULL,
+  last_polled_at INTEGER,
+  last_error TEXT
+);
+CREATE TABLE IF NOT EXISTS telegram_block_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  country TEXT,
+  source_group_id TEXT NOT NULL,
+  message_id INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  matched_groups TEXT NOT NULL DEFAULT '[]',
+  alert_status TEXT NOT NULL DEFAULT 'pending',
+  UNIQUE(user_id, source_group_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_reports_owner ON telegram_block_reports(user_id, id DESC);
+`);
+
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_verified')) {
   db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');
 }

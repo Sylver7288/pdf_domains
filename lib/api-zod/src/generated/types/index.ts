@@ -29,3 +29,8 @@ export * from './rotationSummary';
 export * from './rotationTarget';
 export * from './rotationTargetInput';
 export * from './rotationTargetUpdate';
+export * from './telegramBlockReport';
+export * from './telegramBlockReportAlertStatus';
+export * from './telegramReportPollResult';
+export * from './telegramReportSettings';
+export * from './telegramReportSettingsInput';

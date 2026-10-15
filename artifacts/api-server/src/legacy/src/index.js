@@ -7,6 +7,7 @@ import { cleanupExpired } from './services/storage.js';
 import { pdfPool } from './services/pdf/jobPool.js';
 import { runMonitor } from './services/domains.js';
 import { runRotationMonitor } from './services/rotations.js';
+import { runTelegramReportMonitor } from './services/telegramReports.js';
 import pino from 'pino';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
@@ -54,10 +55,17 @@ async function main() {
   setTimeout(rotationMonitor, 30 * 1000).unref();
   setInterval(rotationMonitor, 60 * 1000).unref();
 
+  // Dedicated Telegram receiver: logging and notifications only, never alters routing.
+  const reportMonitor = () => runTelegramReportMonitor().catch(() =>
+    logger.warn('Telegram report monitor failed; receiver status has details'));
+  const reportTimer = setInterval(reportMonitor, 15 * 1000);
+  reportTimer.unref();
+
   let closing = false;
   const shutdown = async (signal) => {
     if (closing) return;
     closing = true;
+    clearInterval(reportTimer);
     console.log('[shutdown] ' + signal + ' received, closing...');
     server.close();
     await pdfPool.close();

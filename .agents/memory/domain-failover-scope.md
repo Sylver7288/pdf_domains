@@ -9,17 +9,17 @@ Domain failover is an additional feature in the existing PDF Genius AI product, 
 
 **How to apply:** keep expiry monitoring separate from failover management; do not migrate the database as part of routine feature work.
 
-Domain rotation is supposed to switch automatically when a domain is blocked by a country or internet provider; manual disabling is not the intended behavior.
+The earlier product request was automatic switching on country or internet-provider blocking, rather than manual disabling.
 
 **Why:** the user said “remember this is supposed to rotate automatically when a domain is blocked” and clarified “Country or internet-provider block.”
 
-**How to apply:** treat automatic network-block detection and switching as the product requirement. Scope the target countries/networks and use measurements representative of those networks; server reachability alone does not establish visitor availability. Distinguish destination failover from an entry domain that is itself unreachable.
+**How to apply:** keep this historical goal distinct from the later approved Telegram reporting-only scope below. Do not implement message-triggered routing based on the earlier request. Server reachability alone does not establish visitor availability, and an unreachable entry address cannot redirect visitors.
 
-The user confirmed that the automatic rotation is intended for a gambling website.
+The user corrected their earlier gambling-site answer, saying “my bad i did not get the question is not for gambling,” and accepted “reporting and alerts only.”
 
-**Why:** when asked whether the rotation was for a gambling or non-gambling website, the user selected “A gambling website.”
+**Why:** the latest clarification supersedes the earlier selection.
 
-**How to apply:** do not implement Telegram-triggered or regional domain switching to bypass government or ISP gambling restrictions. Block-report logging, administrative notifications and compliance-oriented handling remain permissible; earlier feature requests are not authorization to build restriction bypass.
+**How to apply:** the approved Telegram scope is block-report logging and administrator alerts, with no Telegram-triggered routing or health changes. Do not widen this scope based on the earlier automatic-rotation request.
 
 The user describes the expected rotation workflow as receiving a Telegram message, checking whether the reported domain is in use, recording it as blocked with a reason, and rotating automatically.
 

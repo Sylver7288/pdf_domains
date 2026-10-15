@@ -151,6 +151,66 @@ export const PreviewEntryDomainResponse = zod.object({
 })
 
 
+export const GetTelegramReportSettingsResponse = zod.object({
+  "enabled": zod.boolean(),
+  "tokenSet": zod.boolean(),
+  "sourceGroupId": zod.string(),
+  "trustedSenderIds": zod.array(zod.string()),
+  "botName": zod.string().nullable(),
+  "lastPolledAt": zod.coerce.date().nullable(),
+  "lastError": zod.string().nullable()
+})
+
+
+export const saveTelegramReportSettingsBodyBotTokenMax = 100;
+
+export const saveTelegramReportSettingsBodySourceGroupIdRegExp = new RegExp('^-[0-9]{1,19}$');
+export const saveTelegramReportSettingsBodyTrustedSenderIdsItemRegExp = new RegExp('^[0-9]{1,20}$');
+export const saveTelegramReportSettingsBodyTrustedSenderIdsMax = 20;
+
+
+
+export const SaveTelegramReportSettingsBody = zod.object({
+  "botToken": zod.string().max(saveTelegramReportSettingsBodyBotTokenMax).optional().describe('Blank keeps the saved dedicated receiving bot token'),
+  "enabled": zod.boolean(),
+  "sourceGroupId": zod.string().regex(saveTelegramReportSettingsBodySourceGroupIdRegExp),
+  "trustedSenderIds": zod.array(zod.string().regex(saveTelegramReportSettingsBodyTrustedSenderIdsItemRegExp)).max(saveTelegramReportSettingsBodyTrustedSenderIdsMax)
+})
+
+export const SaveTelegramReportSettingsResponse = zod.object({
+  "enabled": zod.boolean(),
+  "tokenSet": zod.boolean(),
+  "sourceGroupId": zod.string(),
+  "trustedSenderIds": zod.array(zod.string()),
+  "botName": zod.string().nullable(),
+  "lastPolledAt": zod.coerce.date().nullable(),
+  "lastError": zod.string().nullable()
+})
+
+
+export const DisconnectTelegramReportsResponse = zod.void()
+
+
+export const ListTelegramReportsResponseItem = zod.object({
+  "id": zod.number().int(),
+  "domain": zod.string(),
+  "reason": zod.string(),
+  "country": zod.string().nullable(),
+  "sourceGroupId": zod.string(),
+  "messageId": zod.number().int(),
+  "receivedAt": zod.coerce.date(),
+  "matchedGroups": zod.array(zod.string()),
+  "alertStatus": zod.enum(['pending', 'sent', 'not_configured', 'failed'])
+})
+export const ListTelegramReportsResponse = zod.array(ListTelegramReportsResponseItem)
+
+
+export const CheckTelegramReportsResponse = zod.object({
+  "importedCount": zod.number().int(),
+  "initialized": zod.boolean()
+})
+
+
 /**
  * Returns server health status
  * @summary Health check
