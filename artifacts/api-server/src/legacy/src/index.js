@@ -55,7 +55,7 @@ async function main() {
   setTimeout(rotationMonitor, 30 * 1000).unref();
   setInterval(rotationMonitor, 60 * 1000).unref();
 
-  // Dedicated Telegram receiver: logging and notifications only, never alters routing.
+  // Dedicated receiver: logging plus opt-in trusted full-URL page-status automation.
   const reportMonitor = () => runTelegramReportMonitor().catch(() =>
     logger.warn('Telegram report monitor failed; receiver status has details'));
   const reportTimer = setInterval(reportMonitor, 15 * 1000);

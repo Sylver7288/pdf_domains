@@ -7,6 +7,8 @@
  */
 
 export interface TelegramReportSettingsInput {
+  /** Enable exact-URL DOWN/UP automation from trusted sender IDs. Domain-only reports never trigger it. */
+  automaticRotation?: boolean;
   /**
      * Blank keeps the saved dedicated receiving bot token
      * @maxLength 100

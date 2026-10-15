@@ -2,13 +2,15 @@ import { before, after, beforeEach, afterEach, test, mock } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
-  api, assertError, assertNetworkFixtures, createGroup, db, reset, startApi, stopApi, user,
+  api, assertError, assertNetworkFixtures, createGroup, db, groupBody, reset, startApi, stopApi, user,
 } from './helpers/failover.js';
 import {
   parseBlockReport, pollTelegramReports, saveTelegramReportSettings, getTelegramReportSettings,
   disconnectTelegramReports, runTelegramReportMonitor,
 } from '../src/legacy/src/services/telegramReports.js';
 import { outbox } from '../src/legacy/src/services/mailer.js';
+import { parsePageStatus } from '../src/legacy/src/services/telegramPageAutomation.js';
+import { checkRotationGroup } from '../src/legacy/src/services/rotations.js';
 
 const originalFetch = globalThis.fetch;
 const group = '-10012345678';
@@ -162,4 +164,94 @@ test('disconnect during a network request discards its results; scheduler ignore
   const count = calls.length;
   await runTelegramReportMonitor();
   assert.equal(calls.length, count);
+});
+
+const pageMessage = (id, url, status = 'DOWN', sender = 901) => ({
+  ...message(id, 'unused.example.test', group, sender),
+  message: { ...message(id, 'unused.example.test', group, sender).message,
+    text: `URL: ${url}\nSTATUS: ${status}${status === 'DOWN' ? '\nREASON: Page returned 404' : ''}` },
+});
+
+test('new page message contract requires an exact safe URL, clear status and failure reason', () => {
+  assert.equal(parsePageStatus('URL: https://blog.example.test/post\nSTATUS: DOWN\nREASON: Page returned 404').pageStatus, 'DOWN');
+  assert.equal(parsePageStatus('URL: https://blog.example.test/post\nSTATUS: UP').pageStatus, 'UP');
+  for (const text of [
+    'URL: https://blog.example.test/post\nSTATUS: DOWN',
+    'URL: http://127.0.0.1/post\nSTATUS: DOWN\nREASON: error',
+    'URL: https://blog.example.test/post\nURL: https://evil.example.test\nSTATUS: UP',
+    'URL: https://blog.example.test/post\nSTATUS: BLOCKED\nREASON: error',
+    message(1).message.text,
+  ]) assert.equal(parsePageStatus(text), null);
+});
+
+test('automatic switching requires explicit opt-in and trusted senders', async () => {
+  const owner = user();
+  await assert.rejects(() => saveTelegramReportSettings(owner.id, settings({ automaticRotation: true })), { code: 'TRUSTED_SENDER_REQUIRED' });
+  assert.equal(calls.length, 0);
+  await saveTelegramReportSettings(owner.id, settings());
+  assert.equal(getTelegramReportSettings(owner.id).automaticRotation, false);
+});
+
+test('trusted DOWN switches to a safe backup, survives successful server checks, and UP restores priority', async () => {
+  const owner = user();
+  const detail = await createGroup(owner);
+  const stranger = user();
+  const foreignGroup = await createGroup(stranger, groupBody('other-owner'));
+  await checkRotationGroup(detail.group.id, owner.id, { notify: false });
+  await checkRotationGroup(foreignGroup.group.id, stranger.id, { notify: false });
+  const primary = detail.targets[0];
+  const backup = detail.targets[1];
+  const base = `/rotation-groups/${detail.group.id}`;
+  const link = `/r/${detail.group.slug}`;
+  await saveTelegramReportSettings(owner.id, settings({ automaticRotation: true, trustedSenderIds: ['901'] }));
+  assert.equal((await api('GET', link)).body.destinationUrl, primary.url);
+  updates.push(pageMessage(1, primary.url));
+  assert.equal((await pollTelegramReports(owner.id)).importedCount, 1);
+  assert.equal((await api('GET', link)).body.destinationUrl, backup.url);
+  let changed = (await api('GET', base, { actor: owner })).body;
+  assert.equal(changed.targets[0].telegramUnavailable, true);
+  assert.equal(changed.targets[0].health, 'unhealthy');
+  assert.equal(changed.group.healthyTargetCount, 1);
+  assert.equal(db.prepare('SELECT telegram_unavailable FROM rotation_targets WHERE id=?').get(foreignGroup.targets[0].id).telegram_unavailable, 0);
+  await checkRotationGroup(detail.group.id, owner.id, { notify: false });
+  assert.equal((await api('GET', link)).body.destinationUrl, backup.url, 'server success must not clear Telegram hold');
+  assert.equal((await api('GET', '/telegram-reports', { actor: owner })).body[0].action, 'marked_unavailable');
+  updates.push(pageMessage(2, primary.url, 'UP'));
+  await pollTelegramReports(owner.id);
+  assert.equal((await api('GET', link)).body.destinationUrl, primary.url);
+  changed = (await api('GET', base, { actor: owner })).body;
+  assert.equal(changed.targets[0].telegramUnavailable, false);
+  assert.equal((await api('GET', '/telegram-reports', { actor: owner })).body[0].action, 'restored');
+});
+
+test('legacy domain blocks, unrelated paths and untrusted senders cannot trigger page switching', async () => {
+  const owner = user();
+  const detail = await createGroup(owner);
+  await checkRotationGroup(detail.group.id, owner.id, { notify: false });
+  await saveTelegramReportSettings(owner.id, settings({ automaticRotation: true, trustedSenderIds: ['901'] }));
+  updates.push(message(1), pageMessage(2, `${detail.targets[0].url}unrelated-post`),
+    pageMessage(3, detail.targets[0].url, 'DOWN', 902));
+  assert.equal((await pollTelegramReports(owner.id)).importedCount, 2);
+  assert.equal((await api('GET', `/r/${detail.group.slug}`)).body.destinationUrl, detail.targets[0].url);
+  const reports = (await api('GET', '/telegram-reports', { actor: owner })).body;
+  assert.deepEqual(reports.map((row) => row.action), ['unmatched', 'reported_only']);
+});
+
+test('all destinations reported DOWN fail closed; disabling automation retains holds until explicit restore', async () => {
+  const owner = user();
+  const detail = await createGroup(owner);
+  await checkRotationGroup(detail.group.id, owner.id, { notify: false });
+  await saveTelegramReportSettings(owner.id, settings({ automaticRotation: true, trustedSenderIds: ['901'] }));
+  updates.push(pageMessage(1, detail.targets[0].url), pageMessage(2, detail.targets[1].url));
+  await pollTelegramReports(owner.id);
+  assertError(await api('GET', `/r/${detail.group.slug}`), 404, 'NOT_FOUND');
+  await saveTelegramReportSettings(owner.id, settings({ automaticRotation: false, trustedSenderIds: ['901'], botToken: '' }));
+  updates.push(pageMessage(3, detail.targets[0].url, 'UP'));
+  await pollTelegramReports(owner.id);
+  assertError(await api('GET', `/r/${detail.group.slug}`), 404, 'NOT_FOUND');
+  assert.equal((await api('GET', '/telegram-reports', { actor: owner })).body[0].action, 'automation_disabled');
+  const path = `/rotation-groups/${detail.group.id}/targets/${detail.targets[0].id}`;
+  assertError(await api('PATCH', path, { actor: user(), body: { clearTelegramFailure: true } }), 404, 'NOT_FOUND');
+  assert.equal((await api('PATCH', path, { actor: owner, body: { clearTelegramFailure: true } })).status, 200);
+  assert.equal((await api('GET', `/r/${detail.group.slug}`)).body.destinationUrl, detail.targets[0].url);
 });

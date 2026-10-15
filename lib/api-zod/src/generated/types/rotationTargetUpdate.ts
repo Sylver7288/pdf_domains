@@ -7,6 +7,8 @@
  */
 
 export interface RotationTargetUpdate {
+  /** Explicitly release a Telegram failure hold without changing URL or server health. */
+  clearTelegramFailure?: boolean;
   /** @maxLength 2048 */
   url?: string;
   /** @maxLength 100 */

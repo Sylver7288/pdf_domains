@@ -38,3 +38,14 @@
   .tg-status-facts { flex-wrap: wrap; gap: 1rem; }
   .tg-report { grid-template-columns: 1fr; gap: .3rem; }
 }
+.tg-toggle-auto { border-top: 1px dashed var(--border, rgba(0,0,0,.1)); padding-top: .8rem; }
+.tg-toggle input:disabled + .tg-switch { opacity: .45; }
+.tg-guide-sub { font-size: .95rem; margin: 1rem 0 .3rem; }
+.tg-format { font-family: ui-monospace, 'Spline Sans Mono', monospace; font-size: .8rem; background: rgba(74,127,181,.08); border: 1px solid rgba(74,127,181,.18); border-radius: 8px; padding: .6rem .75rem; margin: .45rem 0; white-space: pre-wrap; word-break: break-all; }
+.tg-guide-rules { padding-left: 1.1rem; display: grid; gap: .35rem; margin: .6rem 0 1rem; line-height: 1.45; }
+.tg-action { font-size: .72rem; padding: .15rem .5rem; border-radius: 999px; background: rgba(120,120,130,.14); font-weight: 600; }
+.tg-action-marked_unavailable { background: rgba(194,69,59,.14); color: #a3362d; }
+.tg-action-restored { background: rgba(47,158,107,.15); color: #23794f; }
+.tg-action-unmatched, .tg-action-automation_disabled { background: rgba(196,140,40,.15); color: #8a5f12; }
+.tg-page-down { background: rgba(194,69,59,.12); color: #a3362d; }
+.tg-page-up { background: rgba(47,158,107,.13); color: #23794f; }

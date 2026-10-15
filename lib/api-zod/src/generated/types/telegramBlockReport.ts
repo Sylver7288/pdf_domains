@@ -5,9 +5,16 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { TelegramBlockReportAction } from './telegramBlockReportAction';
 import type { TelegramBlockReportAlertStatus } from './telegramBlockReportAlertStatus';
+import type { TelegramBlockReportPageStatus } from './telegramBlockReportPageStatus';
 
 export interface TelegramBlockReport {
+  /** @nullable */
+  pageUrl: string | null;
+  /** @nullable */
+  pageStatus: TelegramBlockReportPageStatus;
+  action: TelegramBlockReportAction;
   id: number;
   domain: string;
   reason: string;

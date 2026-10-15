@@ -413,6 +413,8 @@ components:
     TelegramReportSettings:
       type: object
       properties:
+        automaticRotation:
+          type: boolean
         enabled:
           type: boolean
         tokenSet:
@@ -430,10 +432,13 @@ components:
           format: date-time
         lastError:
           type: ["string", "null"]
-      required: [enabled, tokenSet, sourceGroupId, trustedSenderIds, botName, lastPolledAt, lastError]
+      required: [automaticRotation, enabled, tokenSet, sourceGroupId, trustedSenderIds, botName, lastPolledAt, lastError]
     TelegramReportSettingsInput:
       type: object
       properties:
+        automaticRotation:
+          type: boolean
+          description: Enable exact-URL DOWN/UP automation from trusted sender IDs. Domain-only reports never trigger it.
         botToken:
           type: string
           maxLength: 100
@@ -454,6 +459,14 @@ components:
     TelegramBlockReport:
       type: object
       properties:
+        pageUrl:
+          type: ["string", "null"]
+        pageStatus:
+          type: ["string", "null"]
+          enum: [DOWN, UP, null]
+        action:
+          type: string
+          enum: [reported_only, automation_disabled, unmatched, marked_unavailable, restored]
         id:
           type: integer
         domain:
@@ -476,7 +489,7 @@ components:
         alertStatus:
           type: string
           enum: [pending, sent, not_configured, failed]
-      required: [id, domain, reason, country, sourceGroupId, messageId, receivedAt, matchedGroups, alertStatus]
+      required: [pageUrl, pageStatus, action, id, domain, reason, country, sourceGroupId, messageId, receivedAt, matchedGroups, alertStatus]
     TelegramReportPollResult:
       type: object
       properties:
@@ -578,6 +591,13 @@ components:
     RotationTarget:
       type: object
       properties:
+        telegramUnavailable:
+          type: boolean
+        telegramReason:
+          type: ["string", "null"]
+        telegramReportedAt:
+          type: ["string", "null"]
+          format: date-time
         id:
           type: integer
         url:
@@ -704,6 +724,9 @@ components:
     RotationTargetUpdate:
       type: object
       properties:
+        clearTelegramFailure:
+          type: boolean
+          description: Explicitly release a Telegram failure hold without changing URL or server health.
         url:
           type: string
           format: uri

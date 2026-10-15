@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 export interface TelegramReportSettings {
+  automaticRotation: boolean;
   enabled: boolean;
   tokenSet: boolean;
   sourceGroupId: string;
@@ -19,6 +20,8 @@ export interface TelegramReportSettings {
 }
 
 export interface TelegramReportSettingsInput {
+  /** Enable exact-URL DOWN/UP automation from trusted sender IDs. Domain-only reports never trigger it. */
+  automaticRotation?: boolean;
   /**
      * Blank keeps the saved dedicated receiving bot token
      * @maxLength 100
@@ -34,6 +37,28 @@ export interface TelegramReportSettingsInput {
   trustedSenderIds: string[];
 }
 
+/**
+ * @nullable
+ */
+export type TelegramBlockReportPageStatus = typeof TelegramBlockReportPageStatus[keyof typeof TelegramBlockReportPageStatus] | null;
+
+
+export const TelegramBlockReportPageStatus = {
+  DOWN: 'DOWN',
+  UP: 'UP',
+} as const;
+
+export type TelegramBlockReportAction = typeof TelegramBlockReportAction[keyof typeof TelegramBlockReportAction];
+
+
+export const TelegramBlockReportAction = {
+  reported_only: 'reported_only',
+  automation_disabled: 'automation_disabled',
+  unmatched: 'unmatched',
+  marked_unavailable: 'marked_unavailable',
+  restored: 'restored',
+} as const;
+
 export type TelegramBlockReportAlertStatus = typeof TelegramBlockReportAlertStatus[keyof typeof TelegramBlockReportAlertStatus];
 
 
@@ -45,6 +70,11 @@ export const TelegramBlockReportAlertStatus = {
 } as const;
 
 export interface TelegramBlockReport {
+  /** @nullable */
+  pageUrl: string | null;
+  /** @nullable */
+  pageStatus: TelegramBlockReportPageStatus;
+  action: TelegramBlockReportAction;
   id: number;
   domain: string;
   reason: string;
@@ -157,6 +187,11 @@ export interface RotationGroup {
 }
 
 export interface RotationTarget {
+  telegramUnavailable?: boolean;
+  /** @nullable */
+  telegramReason?: string | null;
+  /** @nullable */
+  telegramReportedAt?: string | null;
   id: number;
   url: string;
   label: string;
@@ -217,6 +252,8 @@ export interface RotationTargetInput {
 }
 
 export interface RotationTargetUpdate {
+  /** Explicitly release a Telegram failure hold without changing URL or server health. */
+  clearTelegramFailure?: boolean;
   /** @maxLength 2048 */
   url?: string;
   /** @maxLength 100 */

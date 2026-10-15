@@ -51,6 +51,9 @@ export const StartEntryDomainVerificationResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -111,6 +114,9 @@ export const VerifyEntryDomainResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -152,6 +158,7 @@ export const PreviewEntryDomainResponse = zod.object({
 
 
 export const GetTelegramReportSettingsResponse = zod.object({
+  "automaticRotation": zod.boolean(),
   "enabled": zod.boolean(),
   "tokenSet": zod.boolean(),
   "sourceGroupId": zod.string(),
@@ -171,6 +178,7 @@ export const saveTelegramReportSettingsBodyTrustedSenderIdsMax = 20;
 
 
 export const SaveTelegramReportSettingsBody = zod.object({
+  "automaticRotation": zod.boolean().optional().describe('Enable exact-URL DOWN/UP automation from trusted sender IDs. Domain-only reports never trigger it.'),
   "botToken": zod.string().max(saveTelegramReportSettingsBodyBotTokenMax).optional().describe('Blank keeps the saved dedicated receiving bot token'),
   "enabled": zod.boolean(),
   "sourceGroupId": zod.string().regex(saveTelegramReportSettingsBodySourceGroupIdRegExp),
@@ -178,6 +186,7 @@ export const SaveTelegramReportSettingsBody = zod.object({
 })
 
 export const SaveTelegramReportSettingsResponse = zod.object({
+  "automaticRotation": zod.boolean(),
   "enabled": zod.boolean(),
   "tokenSet": zod.boolean(),
   "sourceGroupId": zod.string(),
@@ -192,6 +201,9 @@ export const DisconnectTelegramReportsResponse = zod.void()
 
 
 export const ListTelegramReportsResponseItem = zod.object({
+  "pageUrl": zod.string().nullable(),
+  "pageStatus": zod.union([zod.literal('DOWN'),zod.literal('UP'),zod.literal(null)]).nullable(),
+  "action": zod.enum(['reported_only', 'automation_disabled', 'unmatched', 'marked_unavailable', 'restored']),
   "id": zod.number().int(),
   "domain": zod.string(),
   "reason": zod.string(),
@@ -361,6 +373,9 @@ export const CreateRotationGroupResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -421,6 +436,9 @@ export const GetRotationGroupResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -497,6 +515,9 @@ export const UpdateRotationGroupResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -585,6 +606,9 @@ export const AddRotationTargetResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -630,6 +654,7 @@ export const updateRotationTargetBodyPriorityMax = 100;
 
 
 export const UpdateRotationTargetBody = zod.object({
+  "clearTelegramFailure": zod.boolean().optional().describe('Explicitly release a Telegram failure hold without changing URL or server health.'),
   "url": zod.string().url().max(updateRotationTargetBodyUrlMax).optional(),
   "label": zod.string().max(updateRotationTargetBodyLabelMax).optional(),
   "priority": zod.number().int().min(1).max(updateRotationTargetBodyPriorityMax).optional(),
@@ -662,6 +687,9 @@ export const UpdateRotationTargetResponse = zod.object({
   "updatedAt": zod.coerce.date()
 }),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),
@@ -716,6 +744,9 @@ export const CheckRotationGroupResponse = zod.object({
   "healthyCount": zod.number().int(),
   "activeTargetId": zod.number().int().nullable(),
   "targets": zod.array(zod.object({
+  "telegramUnavailable": zod.boolean().optional(),
+  "telegramReason": zod.string().nullish(),
+  "telegramReportedAt": zod.coerce.date().nullish(),
   "id": zod.number().int(),
   "url": zod.string().url(),
   "label": zod.string(),

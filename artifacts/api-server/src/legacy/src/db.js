@@ -281,6 +281,17 @@ CREATE TABLE IF NOT EXISTS telegram_block_reports (
 CREATE INDEX IF NOT EXISTS idx_telegram_reports_owner ON telegram_block_reports(user_id, id DESC);
 `);
 
+for (const [table, columns] of [
+  ['telegram_report_receivers', [['automatic_rotation', 'INTEGER NOT NULL DEFAULT 0']]],
+  ['telegram_block_reports', [['page_url', 'TEXT'], ['page_status', 'TEXT'], ['action', "TEXT NOT NULL DEFAULT 'reported_only'"]]],
+  ['rotation_targets', [['telegram_unavailable', 'INTEGER NOT NULL DEFAULT 0'], ['telegram_reason', 'TEXT'], ['telegram_reported_at', 'INTEGER']]],
+]) {
+  const existing = db.prepare(`PRAGMA table_info(${table})`).all();
+  for (const [column, type] of columns) {
+    if (!existing.some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_verified')) {
   db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');
 }

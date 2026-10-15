@@ -6,6 +6,7 @@ import { hasFailoverAccess } from '../plans.js';
 import { getAlertSettings } from './domains.js';
 import { sendMail } from './mailer.js';
 import { TELEGRAM_TOKEN, escapeTelegram, sendTelegram } from './telegram.js';
+import { parsePageStatus, matchingPageTargets, applyPageStatus } from './telegramPageAutomation.js';
 
 const inFlight = new Set();
 const key = createHash('sha256').update('telegram-reports:v1\0' + config.jwtSecret).digest();
@@ -58,6 +59,7 @@ async function call(token, method, body = {}) {
 export function getTelegramReportSettings(userId) {
   const row = receiver(userId);
   return {
+    automaticRotation: Boolean(row?.automatic_rotation),
     enabled: Boolean(row?.enabled), tokenSet: Boolean(row?.token_cipher),
     sourceGroupId: row?.source_group_id || '', trustedSenderIds: JSON.parse(row?.sender_ids || '[]'),
     botName: row?.bot_name || null, lastPolledAt: iso(row?.last_polled_at), lastError: row?.last_error || null,
@@ -68,10 +70,14 @@ export async function saveTelegramReportSettings(userId, input) {
   if (!eligible(userId)) throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Active Pro access is required.');
   if (inFlight.has(userId)) throw conflict('A report check is running. Try saving again shortly.', 'RECEIVER_BUSY');
   const current = receiver(userId);
+  const automatic = input.automaticRotation ?? Boolean(current?.automatic_rotation);
+  if (automatic && !input.trustedSenderIds.length) {
+    throw badRequest('Automatic switching requires at least one trusted sender ID.', 'TRUSTED_SENDER_REQUIRED');
+  }
   // A user can always pause an unchanged receiver even if Telegram is unavailable.
   if (current && !input.enabled && !input.botToken?.trim() && input.sourceGroupId === current.source_group_id) {
-    db.prepare('UPDATE telegram_report_receivers SET enabled=0, sender_ids=?, revision=? WHERE user_id=?')
-      .run(JSON.stringify([...new Set(input.trustedSenderIds)]), randomUUID(), userId);
+    db.prepare('UPDATE telegram_report_receivers SET enabled=0, sender_ids=?, automatic_rotation=?, revision=? WHERE user_id=?')
+      .run(JSON.stringify([...new Set(input.trustedSenderIds)]), automatic ? 1 : 0, randomUUID(), userId);
     return getTelegramReportSettings(userId);
   }
   const token = input.botToken?.trim() || (current ? decrypt(current.token_cipher) : '');
@@ -108,14 +114,15 @@ export async function saveTelegramReportSettings(userId, input) {
       if (fresh?.revision !== current?.revision) throw conflict('Receiver settings changed. Reload and try again.');
       db.prepare(`
         INSERT INTO telegram_report_receivers
-          (user_id, enabled, token_cipher, token_hash, bot_id, bot_name, source_group_id, sender_ids, update_offset, revision, last_error)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          (user_id, enabled, token_cipher, token_hash, bot_id, bot_name, source_group_id, sender_ids, update_offset, revision, automatic_rotation, last_error)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, token_cipher=excluded.token_cipher,
           token_hash=excluded.token_hash, bot_id=excluded.bot_id, bot_name=excluded.bot_name,
           source_group_id=excluded.source_group_id, sender_ids=excluded.sender_ids,
-          update_offset=excluded.update_offset, revision=excluded.revision, last_error=NULL, last_polled_at=NULL
+          update_offset=excluded.update_offset, revision=excluded.revision,
+          automatic_rotation=excluded.automatic_rotation, last_error=NULL, last_polled_at=NULL
       `).run(userId, input.enabled ? 1 : 0, encrypt(token), tokenHash, String(bot.id), bot.username || null,
-        input.sourceGroupId, JSON.stringify([...new Set(input.trustedSenderIds)]), offset, randomUUID());
+        input.sourceGroupId, JSON.stringify([...new Set(input.trustedSenderIds)]), offset, randomUUID(), automatic ? 1 : 0);
     }).immediate();
     return getTelegramReportSettings(userId);
   } catch (error) {
@@ -148,6 +155,7 @@ export function listTelegramReports(userId) {
   return db.prepare('SELECT * FROM telegram_block_reports WHERE user_id = ? ORDER BY id DESC LIMIT 100')
     .all(userId).map((row) => ({
       id: row.id, domain: row.domain, reason: row.reason, country: row.country,
+      pageUrl: row.page_url || null, pageStatus: row.page_status || null, action: row.action,
       sourceGroupId: row.source_group_id, messageId: row.message_id, receivedAt: iso(row.received_at),
       matchedGroups: JSON.parse(row.matched_groups), alertStatus: row.alert_status,
     }));
@@ -157,7 +165,7 @@ async function notifyReport(userId, report, reportId) {
   const user = eligible(userId);
   if (!user) return;
   const prefs = getAlertSettings(userId);
-  const text = `Telegram block report (not independently verified)\nDomain: ${report.domain}\n${report.reason}\nRouting was not changed. Review: ${config.appUrl}/domains/failover/telegram`;
+  const text = `Telegram report (not independently verified)\nURL/domain: ${report.pageUrl || report.domain}\n${report.reason}\nAction: ${report.action === 'marked_unavailable' ? 'Destination excluded from routing' : report.action === 'restored' ? 'Telegram hold released; normal health checks apply' : 'Routing was not changed'}.\nReview: ${config.appUrl}/domains/failover/telegram`;
   const results = [];
   if (prefs.emailEnabled && emailEnabled() && ['smtp', 'memory'].includes(config.mail.transport) &&
       (!config.mail.requireVerification || user.email_verified)) {
@@ -165,7 +173,7 @@ async function notifyReport(userId, report, reportId) {
   }
   if (prefs.telegramEnabled && prefs.telegramToken && prefs.telegramChatId) {
     const sent = await sendTelegram({ token: prefs.telegramToken, chatId: prefs.telegramChatId,
-      header: 'Telegram block report (not independently verified)', entries: [escapeTelegram(text)] });
+      header: 'Telegram page/domain report (not independently verified)', entries: [escapeTelegram(text)] });
     results.push(sent.ok);
   }
   const status = !results.length ? 'not_configured' : results.every(Boolean) ? 'sent' : 'failed';
@@ -195,19 +203,25 @@ export async function pollTelegramReports(userId) {
         if (!msg || !Number.isSafeInteger(msg.message_id) || String(msg.chat?.id) !== current.source_group_id ||
             !['group', 'supergroup'].includes(msg.chat?.type) || String(msg.from?.id) === current.bot_id ||
             (senders.length && (!msg.from?.id || msg.sender_chat || !senders.includes(String(msg.from.id))))) continue;
-        const report = parseBlockReport(msg.text || msg.caption);
+        const report = parsePageStatus(msg.text || msg.caption) || parseBlockReport(msg.text || msg.caption);
         if (!report) continue;
-        // Snapshot exact hostname matches from this owner's groups. Never mutate group/target health or routing.
-        const matches = db.prepare(`
+        const matches = report.pageUrl ? matchingPageTargets(userId, report) : db.prepare(`
           SELECT DISTINCT g.name, t.url FROM rotation_targets t JOIN rotation_groups g ON g.id=t.group_id WHERE g.user_id=?
         `).all(userId).filter((target) => new URL(target.url).hostname.toLowerCase().replace(/\.$/, '') === report.domain);
         const inserted = db.prepare(`
           INSERT OR IGNORE INTO telegram_block_reports
-            (user_id, domain, reason, country, source_group_id, message_id, received_at, matched_groups)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (user_id, domain, reason, country, source_group_id, message_id, received_at, matched_groups, page_url, page_status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(userId, report.domain, report.reason, report.country, current.source_group_id, msg.message_id, Date.now(),
-          JSON.stringify([...new Set(matches.map((match) => match.name))]));
-        if (inserted.changes) imported.push({ report, id: Number(inserted.lastInsertRowid) });
+          JSON.stringify([...new Set(matches.map((match) => match.name))]), report.pageUrl || null, report.pageStatus || null);
+        if (inserted.changes) {
+          const action = report.pageUrl
+            ? applyPageStatus(report, matches, Boolean(current.automatic_rotation) && senders.length > 0)
+            : 'reported_only';
+          const id = Number(inserted.lastInsertRowid);
+          db.prepare('UPDATE telegram_block_reports SET action=? WHERE id=?').run(action, id);
+          imported.push({ report: { ...report, action }, id });
+        }
       }
       db.prepare('UPDATE telegram_report_receivers SET update_offset=?, last_polled_at=?, last_error=NULL WHERE user_id=? AND revision=?')
         .run(offset, Date.now(), userId, snapshot.revision);

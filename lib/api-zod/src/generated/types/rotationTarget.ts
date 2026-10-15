@@ -8,6 +8,11 @@
 import type { RotationHealth } from './rotationHealth';
 
 export interface RotationTarget {
+  telegramUnavailable?: boolean;
+  /** @nullable */
+  telegramReason?: string | null;
+  /** @nullable */
+  telegramReportedAt?: Date | null;
   id: number;
   url: string;
   label: string;

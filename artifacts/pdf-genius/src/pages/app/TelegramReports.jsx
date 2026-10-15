@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { BellRing, ChevronRight, CircleAlert, Inbox, KeyRound, Pause, Play, RefreshCw, Send, Unplug } from 'lucide-react';
 import {
+  getGetRotationSummaryQueryKey, getListRotationGroupsQueryKey,
   getGetTelegramReportSettingsQueryKey, getListTelegramReportsQueryKey, useCheckTelegramReports,
   useDisconnectTelegramReports, useGetTelegramReportSettings, useListTelegramReports, useSaveTelegramReportSettings,
 } from '@workspace/api-client-react';
@@ -17,6 +18,12 @@ const REFRESH_MS = 15000;
 const errorMessage = (error, fallback) => error?.data?.error?.message || error?.message || fallback;
 const dateTime = (v) => v ? new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never';
 const ALERT_LABEL = { pending: 'Alert pending', sent: 'Alert sent', not_configured: 'Alerts not configured', failed: 'Alert failed' };
+const ACTION_LABEL = { reported_only: 'Reported only', automation_disabled: 'Automation off', unmatched: 'No matching target URL', marked_unavailable: 'Destination held unavailable', restored: 'Hold released' };
+const invalidateRouting = (client) => Promise.all([
+  client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }),
+  client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() }),
+  client.invalidateQueries({ predicate: (q) => typeof q.queryKey?.[0] === 'string' && q.queryKey[0].startsWith('/api/rotation-groups/') }),
+]);
 const parseSenders = (text) => text.split(',').map((s) => s.trim()).filter(Boolean);
 
 function TelegramGate({ children }) {
@@ -62,19 +69,21 @@ function SettingsForm({ settings }) {
   const save = useSaveTelegramReportSettings();
   const disconnect = useDisconnectTelegramReports();
   const [enabled, setEnabled] = useState(false);
+  const [automatic, setAutomatic] = useState(false);
   const [groupId, setGroupId] = useState('');
   const [senders, setSenders] = useState('');
   const [token, setToken] = useState('');
   const [formError, setFormError] = useState('');
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const initKey = useRef(null);
-  const key = settings ? `${settings.enabled}|${settings.sourceGroupId}|${(settings.trustedSenderIds || []).join(',')}|${settings.tokenSet}` : null;
+  const key = settings ? `${settings.enabled}|${settings.sourceGroupId}|${(settings.trustedSenderIds || []).join(',')}|${settings.tokenSet}|${Boolean(settings.automaticRotation)}` : null;
   useEffect(() => {
     if (!settings || initKey.current === key) return;
     const first = initKey.current === null;
     initKey.current = key;
     if (first || !save.isPending) {
       setEnabled(Boolean(settings.enabled));
+      setAutomatic(Boolean(settings.automaticRotation));
       setGroupId(settings.sourceGroupId || '');
       setSenders((settings.trustedSenderIds || []).join(', '));
     }
@@ -82,6 +91,7 @@ function SettingsForm({ settings }) {
   const invalidate = () => Promise.all([
     client.invalidateQueries({ queryKey: getGetTelegramReportSettingsQueryKey() }),
     client.invalidateQueries({ queryKey: getListTelegramReportsQueryKey() }),
+    invalidateRouting(client),
   ]);
   const submit = (e) => {
     e.preventDefault();
@@ -91,7 +101,8 @@ function SettingsForm({ settings }) {
     const ids = parseSenders(senders);
     if (ids.some((id) => !/^[1-9]\d*$/.test(id))) return setFormError('Trusted sender IDs must be positive numeric Telegram user IDs, separated by commas.');
     if (!settings?.tokenSet && !token.trim()) return setFormError('Enter the bot token for your dedicated bot.');
-    const data = { enabled, sourceGroupId: gid, trustedSenderIds: ids };
+    if (automatic && ids.length === 0) return setFormError('Automatic switching requires at least one trusted sender ID.');
+    const data = { enabled, sourceGroupId: gid, trustedSenderIds: ids, automaticRotation: automatic };
     if (token.trim()) data.botToken = token.trim();
     save.mutate({ data }, {
       onSuccess: async (result) => {
@@ -99,7 +110,7 @@ function SettingsForm({ settings }) {
         initKey.current = null;
         client.setQueryData(getGetTelegramReportSettingsQueryKey(), result);
         await invalidate();
-        toast.success(result?.enabled ? 'Telegram receiver saved and enabled.' : 'Telegram receiver saved (paused).');
+        toast.success(result?.enabled ? (result?.automaticRotation ? 'Saved. Automatic switching is on for trusted senders.' : 'Telegram receiver saved; reporting only.') : 'Telegram receiver saved (paused).');
       },
       onError: (err) => { setToken(''); setFormError(errorMessage(err, 'Could not save Telegram settings.')); },
     });
@@ -120,13 +131,18 @@ function SettingsForm({ settings }) {
         <span className="tg-switch" aria-hidden="true"><i /></span>
         <span><strong>{enabled ? 'Receiving enabled' : 'Receiving paused'}</strong><small>Pause or resume using the saved token. Takes effect when you save.</small></span>
       </label>
+      <label className={`tg-toggle tg-toggle-auto ${automatic ? 'is-on' : ''}`}>
+        <input type="checkbox" data-testid="toggle-automatic-rotation" checked={automatic} disabled={!automatic && (!enabled || parseSenders(senders).length === 0)} onChange={(e) => setAutomatic(e.target.checked)} />
+        <span className="tg-switch" aria-hidden="true"><i /></span>
+        <span><strong>{automatic ? 'Automatic switching on' : 'Automatic switching off'}</strong><small>{!enabled || parseSenders(senders).length === 0 ? 'Requires receiving enabled and at least one trusted sender ID. ' : ''}When on, a trusted DOWN report for an exact target URL holds that destination unavailable; UP releases the hold. Turning this off, pausing or disconnecting stops future actions but keeps existing holds.</small></span>
+      </label>
       <Field label="Bot token" htmlFor="tg-token" help={settings?.tokenSet ? 'A token is saved. Leave blank to keep it; enter a new one to replace it.' : 'From BotFather. Enter it here only, never in a chat.'}>
         <input id="tg-token" data-testid="input-bot-token" className="input" type="password" autoComplete="new-password" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} placeholder={settings?.tokenSet ? 'Saved token kept' : '123456789:AA...'} />
       </Field>
       <Field label="Source group ID" htmlFor="tg-group" help="Negative numeric chat ID of the group the bot reads, e.g. -1001234567890.">
         <input id="tg-group" data-testid="input-group-id" className="input tg-mono" inputMode="numeric" value={groupId} onChange={(e) => setGroupId(e.target.value)} placeholder="-1001234567890" />
       </Field>
-      <Field label="Trusted sender IDs (optional)" htmlFor="tg-senders" help="Comma-separated positive numeric user or bot IDs. Leave empty to accept posts from anyone in the configured group.">
+      <Field label="Trusted sender IDs (optional)" htmlFor="tg-senders" help={automatic ? 'Required for automatic switching. Only these user or bot IDs can change routing.' : 'Comma-separated positive numeric user or bot IDs. Leave empty to log posts from anyone in the group (reporting only).'}>
         <input id="tg-senders" data-testid="input-trusted-senders" className="input tg-mono" value={senders} onChange={(e) => setSenders(e.target.value)} placeholder="123456789, 987654321" />
       </Field>
       <p className="muted small">Saving a new token or group verifies the bot and its group membership, refuses tokens with an active webhook or that are already in use, and skips messages queued before the save.</p>
@@ -151,9 +167,9 @@ function ReportsList({ query }) {
     {reports.map((r) => <li key={r.id} className="tg-report" data-testid={`row-report-${r.id}`}>
       <div className="tg-report-time"><strong>{new Date(r.receivedAt).toLocaleTimeString(undefined, { timeStyle: 'short' })}</strong><small>{new Date(r.receivedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</small></div>
       <div className="tg-report-body">
-        <div className="tg-report-head"><code className="tg-domain" data-testid={`text-report-domain-${r.id}`}>{r.domain}</code>{r.country && <span className="tg-chip">{r.country}</span>}<span className={`tg-alert tg-alert-${r.alertStatus}`} data-testid={`status-alert-${r.id}`}>{ALERT_LABEL[r.alertStatus] || r.alertStatus}</span></div>
-        <p>{r.reason}</p>
-        <div className="group-meta"><span>Group {r.sourceGroupId}</span><span>Message #{r.messageId}</span><span>{r.matchedGroups?.length ? `Matches: ${r.matchedGroups.join(', ')}` : 'No matching failover group'}</span></div>
+        <div className="tg-report-head"><code className="tg-domain" data-testid={`text-report-domain-${r.id}`}>{r.pageUrl || r.domain}</code>{!r.pageUrl && <span className="tg-chip">Legacy domain report</span>}{r.pageStatus && <span className={`tg-chip tg-page-${r.pageStatus.toLowerCase()}`} data-testid={`status-page-${r.id}`}>{r.pageStatus}</span>}{r.action && <span className={`tg-action tg-action-${r.action}`} data-testid={`status-action-${r.id}`}>{ACTION_LABEL[r.action] || r.action}</span>}{r.country && <span className="tg-chip">{r.country}</span>}<span className={`tg-alert tg-alert-${r.alertStatus}`} data-testid={`status-alert-${r.id}`}>{ALERT_LABEL[r.alertStatus] || r.alertStatus}</span></div>
+        {r.reason ? <p>{r.reason}</p> : <p className="muted small">No reason given.</p>}
+        <div className="group-meta"><span>Group {r.sourceGroupId}</span><span>Message #{r.messageId}</span><span>{r.matchedGroups?.length ? `Matches: ${r.matchedGroups.join(', ')}` : 'No matching failover group'}</span><span>{r.matchedGroups?.length ? `In use by: ${r.matchedGroups.join(', ')}` : 'Not in use by any group'}</span></div>
       </div>
     </li>)}
   </ol>;
@@ -166,18 +182,25 @@ function TelegramReportsContent() {
   const reportsQuery = useListTelegramReports({ query: { queryKey: getListTelegramReportsQueryKey(), refetchInterval: REFRESH_MS } });
   const check = useCheckTelegramReports();
   const settings = settingsQuery.data;
+  const latestId = reportsQuery.data?.[0]?.id;
+  const seenId = useRef(null);
+  useEffect(() => {
+    if (latestId == null) return;
+    if (seenId.current !== null && seenId.current !== latestId) invalidateRouting(client);
+    seenId.current = latestId;
+  }, [latestId, client]);
   const canCheck = Boolean(settings?.enabled && settings?.tokenSet);
   const runCheck = () => check.mutate(undefined, {
     onSuccess: async (res) => {
-      await Promise.all([client.invalidateQueries({ queryKey: getGetTelegramReportSettingsQueryKey() }), client.invalidateQueries({ queryKey: getListTelegramReportsQueryKey() })]);
+      await Promise.all([client.invalidateQueries({ queryKey: getGetTelegramReportSettingsQueryKey() }), client.invalidateQueries({ queryKey: getListTelegramReportsQueryKey() }), invalidateRouting(client)]);
       toast.success(res?.initialized ? 'Receiver initialized; older queued messages were skipped.' : `Checked Telegram: ${res?.importedCount ?? 0} new report${res?.importedCount === 1 ? '' : 's'}.`);
     },
     onError: (err) => toast.error(errorMessage(err, 'Could not check Telegram.')),
   });
   return <div className="page failover-page tg-page">
     <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><Link to="/domains/failover">Failover</Link><ChevronRight size={14} /><span>Telegram reports</span></div>
-    <PageHead title="Telegram block reports" subtitle="Log block reports posted in your Telegram group and notify administrators." actions={<button type="button" className="btn btn-secondary" data-testid="button-check-now" disabled={!canCheck || check.isPending} title={canCheck ? undefined : 'Enable the receiver with a saved token first.'} onClick={runCheck}>{check.isPending ? <span className="spinner" /> : <RefreshCw size={16} />} Check now</button>} />
-    <p className="failover-reachability-notice small"><CircleAlert size={14} /> Reports are allegations received from Telegram, not verified blocks. Logging a report never changes routing, destination health or failover behaviour.</p>
+    <PageHead title="Telegram block reports" subtitle="Log page reports from trusted Telegram bots and, optionally, switch failover away from reported pages." actions={<button type="button" className="btn btn-secondary" data-testid="button-check-now" disabled={!canCheck || check.isPending} title={canCheck ? undefined : 'Enable the receiver with a saved token first.'} onClick={runCheck}>{check.isPending ? <span className="spinner" /> : <RefreshCw size={16} />} Check now</button>} />
+    {settings && <p className="failover-reachability-notice small" data-testid="text-mode-notice"><CircleAlert size={14} /> {settings.automaticRotation && settings.enabled ? 'Automatic switching is on. A trusted DOWN report for an exact target URL keeps that destination out of routing even if server checks pass, until a trusted UP report or a manual Restore. Domain-only reports are logged only; untrusted messages are ignored.' : `${settings.enabled ? 'Reporting only.' : 'Receiving paused.'} New reports do not change routing in this mode. Any holds already in place stay until restored.`}</p>}
     {settingsQuery.isError && <Alert kind="danger" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => settingsQuery.refetch()}>Try again</button>}>{errorMessage(settingsQuery.error, 'Telegram settings could not be loaded.')}</Alert>}
     {settingsQuery.isLoading ? <div className="failover-skeleton"><div /><div /></div> : settings && <>
       <StatusPanel settings={settings} />
@@ -192,6 +215,16 @@ function TelegramReportsContent() {
             <li>If reports are posted by another bot, enable Bot-to-Bot Communication Mode in BotFather.</li>
             <li>Paste the token into the settings form here. Never post the token in any chat.</li>
           </ol>
+          <h3 className="tg-guide-sub">Supported message format</h3>
+          <p className="small muted">Your sender bot must post exactly this plain-text format. The URL must be the full target URL of a destination in an existing failover group that has backups. No path rewriting or homepage fallback.</p>
+          <pre className="tg-format" data-testid="text-format-down">{'URL: https://main.example.com/post-name\nSTATUS: DOWN\nREASON: Page returned 404'}</pre>
+          <pre className="tg-format" data-testid="text-format-up">{'URL: https://main.example.com/post-name\nSTATUS: UP\nREASON: optional'}</pre>
+          <ul className="tg-guide-rules small">
+            <li>DOWN holds the matched destination unavailable, even if its server responds.</li>
+            <li>UP releases the hold; the destination must still pass a fresh server check before visitors are routed to it.</li>
+            <li>Visitors use the public or entry-domain route, which picks an eligible backup. If every destination is unavailable, the route fails closed instead of sending visitors to a reported page.</li>
+            <li>Only new messages are processed. Domain-only (Komdigi-style) reports are logged and never trigger switching. There is no country or government-wide rotation.</li>
+          </ul>
           <div className="tg-guide-note"><BellRing size={16} /><p>Administrator alerts reuse your <Link to="/domains/alerts">Domain monitor alert settings</Link>. Email delivery requires configured SMTP; preview email logging is not delivery. Without a delivery channel, reports are still saved here and marked as not configured.</p></div>
         </aside>
       </div>

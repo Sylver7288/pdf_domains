@@ -166,16 +166,19 @@ async function checkTarget(urlValue) {
 
 function targetView(row) {
   return {
+    telegramUnavailable: Boolean(row.telegram_unavailable),
+    telegramReason: row.telegram_reason || null,
+    telegramReportedAt: iso(row.telegram_reported_at),
     id: Number(row.id),
     url: row.url,
     label: row.label,
     priority: Number(row.priority),
     enabled: Boolean(row.enabled),
-    health: row.health,
+    health: row.telegram_unavailable ? 'unhealthy' : row.health,
     httpStatus: row.http_status == null ? null : Number(row.http_status),
     responseTimeMs: row.response_time_ms == null ? null : Number(row.response_time_ms),
     lastCheckedAt: iso(row.last_checked_at),
-    lastError: row.last_error || null,
+    lastError: row.telegram_unavailable ? `Telegram reported unavailable: ${row.telegram_reason || 'Page failed'}` : row.last_error || null,
   };
 }
 
@@ -224,7 +227,7 @@ function groupView(row) {
 const GROUP_SELECT = `
   SELECT g.*,
     (SELECT COUNT(*) FROM rotation_targets t WHERE t.group_id = g.id) AS target_count,
-    (SELECT COUNT(*) FROM rotation_targets t WHERE t.group_id = g.id AND t.enabled = 1 AND t.health = 'healthy') AS healthy_target_count
+    (SELECT COUNT(*) FROM rotation_targets t WHERE t.group_id = g.id AND t.enabled = 1 AND t.health = 'healthy' AND t.telegram_unavailable = 0) AS healthy_target_count
   FROM rotation_groups g
 `;
 
@@ -260,8 +263,8 @@ export function getRotationSummary(userId) {
   const groups = listRotationGroups(userId);
   const targetCounts = db.prepare(`
     SELECT
-      SUM(CASE WHEN t.enabled = 1 AND t.health = 'healthy' THEN 1 ELSE 0 END) AS healthy,
-      SUM(CASE WHEN t.enabled = 1 AND t.health = 'unhealthy' THEN 1 ELSE 0 END) AS unhealthy
+      SUM(CASE WHEN t.enabled = 1 AND t.health = 'healthy' AND t.telegram_unavailable = 0 THEN 1 ELSE 0 END) AS healthy,
+      SUM(CASE WHEN t.enabled = 1 AND (t.health = 'unhealthy' OR t.telegram_unavailable = 1) THEN 1 ELSE 0 END) AS unhealthy
     FROM rotation_targets t
     JOIN rotation_groups g ON g.id = t.group_id
     WHERE g.user_id = ?
@@ -288,7 +291,7 @@ export function getRotationSummary(userId) {
 }
 
 function pickFallback(group, targets) {
-  const healthy = targets.filter((target) => target.enabled && target.health === 'healthy')
+  const healthy = targets.filter((target) => target.enabled && target.health === 'healthy' && !target.telegram_unavailable)
     .sort((a, b) => Number(a.priority) - Number(b.priority) || Number(a.id) - Number(b.id));
   if (!healthy.length) return null;
   if (group.strategy === 'round_robin' && group.active_target_id != null) {
@@ -432,7 +435,7 @@ function resolveGroup(selectGroup) {
     if (Date.now() - Number(group.last_checked_at) > checkInterval * MINUTE * 2) return null;
     const targets = db.prepare(`
       SELECT * FROM rotation_targets
-      WHERE group_id = ? AND enabled = 1 AND health = 'healthy'
+      WHERE group_id = ? AND enabled = 1 AND health = 'healthy' AND telegram_unavailable = 0
       ORDER BY priority, id
     `).all(group.id);
     if (!targets.length) return null;

@@ -1,4 +1,5 @@
 - [Domain failover scope](domain-failover-scope.md) — Pro-only feature; preserve the expiry monitor and current auth/storage; no storage migration was approved.
+- [SQLite preview testing](sqlite-preview-testing.md) — a tester's default database connection is not the app's SQLite store; scope fixtures to the real app connection.
 - [Failover check identity](failover-check-identity.md) — destination edits need revision identity, not just URL or timestamp equality.
 - [Proxy test scope](proxy-test-scope.md) — local one-hop fixtures do not establish live ingress topology or justify production trust changes.
 - [Entry-domain ingress](entry-domain-ingress.md) — ownership proof is not hosting activation; live original-Host ingress and claim lifecycle require explicit policies.

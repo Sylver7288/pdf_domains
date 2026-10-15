@@ -1,5 +1,6 @@
 import express from 'express';
 import { telegramReportsRouter } from './telegramReports.js';
+import { refreshGroupActiveTarget } from '../services/telegramPageAutomation.js';
 import {
   AddRotationTargetBody,
   AddRotationTargetParams,
@@ -267,6 +268,9 @@ manage.patch('/:groupId/targets/:targetId', (req, res) => {
   if (body.priority !== undefined) { fields.push('priority = ?'); values.push(body.priority); }
   if (body.enabled !== undefined) { fields.push('enabled = ?'); values.push(body.enabled ? 1 : 0); }
   const changedEnabled = body.enabled !== undefined && Number(body.enabled) !== current.enabled;
+  if (changedDestination || body.clearTelegramFailure === true) {
+    fields.push('telegram_unavailable = 0', 'telegram_reason = NULL', 'telegram_reported_at = NULL');
+  }
   if (changedDestination || changedEnabled) {
     fields.push('destination_version = destination_version + 1',
       "health = 'unknown'", 'http_status = NULL', 'response_time_ms = NULL', 'last_checked_at = NULL', 'last_error = NULL');
@@ -281,6 +285,7 @@ manage.patch('/:groupId/targets/:targetId', (req, res) => {
           .run(Date.now(), id, targetId);
       }
       db.prepare('UPDATE rotation_groups SET updated_at = ? WHERE id = ?').run(Date.now(), id);
+      if (changedDestination || body.clearTelegramFailure === true) refreshGroupActiveTarget(id);
     }).immediate();
   }
   res.json(UpdateRotationTargetResponse.parse(getRotationDetail(id, req.user.id)));

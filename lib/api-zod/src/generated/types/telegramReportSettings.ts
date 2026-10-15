@@ -7,6 +7,7 @@
  */
 
 export interface TelegramReportSettings {
+  automaticRotation: boolean;
   enabled: boolean;
   tokenSet: boolean;
   sourceGroupId: string;

@@ -25,7 +25,13 @@ Telegram must be the main trigger: the user's bot checks for pages and posts tha
 
 **Why:** the user reiterated “let the telegram be the main point i use bot to check for pages and post not working.”
 
-**How to apply:** consume trusted incoming bot reports as the primary automation signal; do not substitute server availability checks or regional probes for that workflow. Obtain an actual page/post failure message before guessing its URL format or changing unrelated destinations.
+**How to apply:** consume trusted incoming bot reports as the primary automation signal; do not substitute server availability checks or regional probes for that workflow. Keep legacy domain-only reports distinct from precise page-status events.
+
+This is the user's first setup; they have no actual page/post failure alert beyond the earlier domain-only sample.
+
+**Why:** the user said “this will be the first time the sample i sent before was the only one i have.”
+
+**How to apply:** define and document a first-setup message contract instead of repeatedly asking for unavailable samples or claiming compatibility with unknown bot output. Require explicit full-URL status reports for page automation; backups are the corresponding destinations configured in that group, not guessed paths.
 
 The user describes the expected rotation workflow as receiving a Telegram message, checking whether the reported domain is in use, recording it as blocked with a reason, and rotating automatically.
 
