@@ -19,7 +19,13 @@ The user corrected the gambling-site answer and later clarified: “it will be u
 
 **Why:** the latest explicit request supersedes both the mistaken gambling-site selection and the earlier reporting-only selection.
 
-**How to apply:** treat automatic failover for unavailable SEO pages/posts as the current goal, not reporting alone. Establish how failed page URLs map to corresponding backup content before implementing page-level rotation. Keep Telegram report receipt distinct from independent reachability evidence; do not infer gambling use from the sample alert.
+**How to apply:** treat automatic failover for unavailable SEO pages/posts as the current goal, not reporting alone. Establish how failed page URLs map to configured destinations before implementing page-level rotation. Do not infer gambling use from the sample alert.
+
+Telegram must be the main trigger: the user's bot checks for pages and posts that are not working.
+
+**Why:** the user reiterated “let the telegram be the main point i use bot to check for pages and post not working.”
+
+**How to apply:** consume trusted incoming bot reports as the primary automation signal; do not substitute server availability checks or regional probes for that workflow. Obtain an actual page/post failure message before guessing its URL format or changing unrelated destinations.
 
 The user describes the expected rotation workflow as receiving a Telegram message, checking whether the reported domain is in use, recording it as blocked with a reason, and rotating automatically.
 
