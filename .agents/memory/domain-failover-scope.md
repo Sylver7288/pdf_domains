@@ -15,6 +15,12 @@ Domain rotation is supposed to switch automatically when a domain is blocked by 
 
 **How to apply:** treat automatic network-block detection and switching as the product requirement. Scope the target countries/networks and use measurements representative of those networks; server reachability alone does not establish visitor availability. Distinguish destination failover from an entry domain that is itself unreachable.
 
+The user describes the expected rotation workflow as receiving a Telegram message, checking whether the reported domain is in use, recording it as blocked with a reason, and rotating automatically.
+
+**Why:** the user asked whether this was the original setting and where to add the bot or group ID.
+
+**How to apply:** distinguish incoming block reports from outgoing Telegram alerts. Confirm the report format and trusted source before implementing message-triggered changes; do not substitute regional probes for this workflow without resolving the intended behavior.
+
 The target countries are India, Indonesia, Vietnam and Malaysia, and countries must be selectable.
 
 **Why:** the user named these four countries and said “make it country have to be selected.”
