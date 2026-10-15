@@ -13,13 +13,13 @@ The earlier product request was automatic switching on country or internet-provi
 
 **Why:** the user said “remember this is supposed to rotate automatically when a domain is blocked” and clarified “Country or internet-provider block.”
 
-**How to apply:** keep this historical goal distinct from the later approved Telegram reporting-only scope below. Do not implement message-triggered routing based on the earlier request. Server reachability alone does not establish visitor availability, and an unreachable entry address cannot redirect visitors.
+**How to apply:** distinguish country/network blocking from the latest SEO page/post availability requirement below. Server reachability alone does not establish visitor availability, and an unreachable entry address cannot redirect visitors.
 
-The user corrected their earlier gambling-site answer, saying “my bad i did not get the question is not for gambling,” and accepted “reporting and alerts only.”
+The user corrected the gambling-site answer and later clarified: “it will be use for SEO so i know the pages and posts that is not working so i need the automatic rotate.”
 
-**Why:** the latest clarification supersedes the earlier selection.
+**Why:** the latest explicit request supersedes both the mistaken gambling-site selection and the earlier reporting-only selection.
 
-**How to apply:** the approved Telegram scope is block-report logging and administrator alerts, with no Telegram-triggered routing or health changes. Do not widen this scope based on the earlier automatic-rotation request.
+**How to apply:** treat automatic failover for unavailable SEO pages/posts as the current goal, not reporting alone. Establish how failed page URLs map to corresponding backup content before implementing page-level rotation. Keep Telegram report receipt distinct from independent reachability evidence; do not infer gambling use from the sample alert.
 
 The user describes the expected rotation workflow as receiving a Telegram message, checking whether the reported domain is in use, recording it as blocked with a reason, and rotating automatically.
 
