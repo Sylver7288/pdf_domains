@@ -21,6 +21,12 @@ The user describes the expected rotation workflow as receiving a Telegram messag
 
 **How to apply:** distinguish incoming block reports from outgoing Telegram alerts. Confirm the report format and trusted source before implementing message-triggered changes; do not substitute regional probes for this workflow without resolving the intended behavior.
 
+The Telegram block-report source is a group and must be configurable so the user can change it later.
+
+**Why:** the user selected a Telegram group and said settings should work with “any telegram i want just in case i want to change it.”
+
+**How to apply:** do not hardcode a source group or assume the message sender is human; the user has not identified who posts the reports. Reconfigure trusted-source validation when changing groups.
+
 The target countries are India, Indonesia, Vietnam and Malaysia, and countries must be selectable.
 
 **Why:** the user named these four countries and said “make it country have to be selected.”
