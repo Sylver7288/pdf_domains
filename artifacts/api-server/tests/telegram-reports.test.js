@@ -184,6 +184,25 @@ test('new page message contract requires an exact safe URL, clear status and fai
   ]) assert.equal(parsePageStatus(text), null);
 });
 
+test('page failure reasons are free text, not limited to HTTP 404 errors', () => {
+  for (const reason of [
+    'Connection timed out',
+    'DNS lookup failed',
+    'TLS certificate expired',
+    'HTTP 500 Internal Server Error',
+    'Page loads but the content is blank',
+    'Expected article content is missing',
+    'Custom failure: maintenance in progress',
+  ]) {
+    const parsed = parsePageStatus(`URL: https://blog.example.test/post\nSTATUS: DOWN\nREASON: ${reason}`);
+    assert.equal(parsed.pageStatus, 'DOWN');
+    assert.equal(parsed.reason, reason);
+  }
+  const recovered = parsePageStatus('URL: https://blog.example.test/post\nSTATUS: UP\nREASON: Content is visible again');
+  assert.equal(recovered.pageStatus, 'UP');
+  assert.equal(recovered.reason, 'Content is visible again');
+});
+
 test('automatic switching requires explicit opt-in and trusted senders', async () => {
   const owner = user();
   await assert.rejects(() => saveTelegramReportSettings(owner.id, settings({ automaticRotation: true })), { code: 'TRUSTED_SENDER_REQUIRED' });

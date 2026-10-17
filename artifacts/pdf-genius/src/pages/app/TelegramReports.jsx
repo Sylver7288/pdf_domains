@@ -11,6 +11,7 @@ import { useTitle } from '../../components/layouts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/AppContext.jsx';
 import { Alert, ConfirmDialog, Empty, Field, PageHead } from '../../components/ui.jsx';
+import TelegramMessageExamples from './TelegramMessageExamples.jsx';
 import './domain-failover.css';
 import './telegram-reports.css';
 
@@ -217,8 +218,7 @@ function TelegramReportsContent() {
           </ol>
           <h3 className="tg-guide-sub">Supported message format</h3>
           <p className="small muted">Your sender bot must post exactly this plain-text format. The URL must be the full target URL of a destination in an existing failover group that has backups. No path rewriting or homepage fallback.</p>
-          <pre className="tg-format" data-testid="text-format-down">{'URL: https://main.example.com/post-name\nSTATUS: DOWN\nREASON: Page returned 404'}</pre>
-          <pre className="tg-format" data-testid="text-format-up">{'URL: https://main.example.com/post-name\nSTATUS: UP\nREASON: optional'}</pre>
+          <TelegramMessageExamples />
           <ul className="tg-guide-rules small">
             <li>DOWN holds the matched destination unavailable, even if its server responds.</li>
             <li>UP releases the hold; the destination must still pass a fresh server check before visitors are routed to it.</li>
