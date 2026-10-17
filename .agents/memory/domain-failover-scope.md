@@ -27,6 +27,12 @@ Telegram must be the main trigger: the user's bot checks for pages and posts tha
 
 **How to apply:** consume trusted incoming bot reports as the primary automation signal; do not substitute server availability checks or regional probes for that workflow. Keep legacy domain-only reports distinct from precise page-status events.
 
+The reported URL/domain is supplied by the user's checking bot, not manually entered in the Telegram message examples.
+
+**Why:** the user clarified that the bot checks the internet and sends back the unreachable domain, so the URL does not need to be editable.
+
+**How to apply:** keep the report address bot-supplied; only the example reasons need editing. Do not turn the Telegram report guide into a manual URL-entry workflow or confuse it with destination configuration.
+
 This is the user's first setup; they have no actual page/post failure alert beyond the earlier domain-only sample.
 
 **Why:** the user said “this will be the first time the sample i sent before was the only one i have.”
