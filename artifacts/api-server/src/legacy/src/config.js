@@ -117,7 +117,7 @@ export const config = {
 
   jwtSecret,
   jwtExpiresDays: int('JWT_EXPIRES_DAYS', 7),
-  cookieSecure: bool('COOKIE_SECURE', isProd),
+  cookieSecure: bool('COOKIE_SECURE', false),
   bcryptRounds: int('BCRYPT_ROUNDS', env.NODE_ENV === 'test' ? 4 : 12),
 
   admin: {
