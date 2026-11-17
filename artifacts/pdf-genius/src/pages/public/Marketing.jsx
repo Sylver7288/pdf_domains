@@ -5,7 +5,7 @@ import { useConfig } from '../../context/AppContext.jsx';
 import { AI_MODES, TOOLS } from '../../lib/tools.js';
 import { ComparisonTable, FaqList, PricingCards } from '../../components/Pricing.jsx';
 import { useTitle } from '../../components/layouts.jsx';
-import { formatInr } from '../../lib/format.js';
+import { formatUsd } from '../../lib/format.js';
 
 export function ToolsIndex() {
   useTitle('Tools');
@@ -120,15 +120,15 @@ export function DomainMonitorInfo() {
 export function Pricing() {
   useTitle('Pricing');
   const { config } = useConfig();
-  const price = formatInr((config?.pro?.priceInr ?? 109) * 100);
+  const price = formatUsd((config?.pro?.priceUsd ?? config?.pro?.priceInr ?? 30) * 100);
   return (
     <>
       <section className="section">
         <div className="container">
           <div className="section-head">
             <span className="eyebrow">Pricing</span>
-            <h1 style={{ fontSize: 'clamp(2rem, 4vw, 2.8rem)' }}>Start free. Pay {price} once for Pro.</h1>
-            <p>No subscription, no hidden fees. Your account is upgraded as soon as the payment is verified.</p>
+            <h1 style={{ fontSize: 'clamp(2rem, 4vw, 2.8rem)' }}>Start free. Upgrade to Pro for {price}/year.</h1>
+            <p>Billed annually at {price}. Cancel anytime. Your account is upgraded as soon as the payment is verified.</p>
           </div>
           <PricingCards />
         </div>
@@ -190,9 +190,9 @@ export function Terms() {
       <h2>Your content</h2>
       <p>You keep all rights to the documents you upload. You confirm that you have the right to process them and that they do not break the law or anyone else's rights. We use your files only to provide the features you ask for.</p>
       <h2>Plans and limits</h2>
-      <p>The Free plan includes a fixed allowance of PDF operations and AI queries. Pro is a one-time payment that raises or removes those limits as described on the pricing page. Pro AI use is subject to a fair-use daily allowance. Limits may be adjusted by the administrator, and changes apply to new usage.</p>
+      <p>The Free plan includes a fixed allowance of PDF operations and AI queries. Pro is an annual payment ($30/year) that raises or removes those limits as described on the pricing page. Pro AI use is subject to a fair-use daily allowance. Limits may be adjusted by the administrator, and changes apply to new usage.</p>
       <h2>Payments</h2>
-      <p>Payments are processed by Razorpay. Pro is activated only after we verify the payment with the payment provider. If a payment is deducted but Pro does not appear, contact us at <a href={`mailto:${email}`}>{email}</a> with your payment id.</p>
+      <p>Payments are processed securely by Stripe and Cryptocurrency gateways. Pro is activated only after we verify the payment with the payment provider. If a payment is completed but Pro does not appear, contact us at <a href={`mailto:${email}`}>{email}</a> with your payment reference.</p>
       <h2>Acceptable use</h2>
       <p>Do not use the service to upload unlawful content, to attack or overload it, to try to access other users' data, or to resell access. We may suspend accounts that do.</p>
       <h2>AI output</h2>
@@ -222,7 +222,7 @@ export function Privacy() {
       <h2>Domain monitor</h2>
       <p>To find expiry dates, the domain names you add are looked up at the public domain registries. Reminders are sent to your email address and, if you set it up, to your own Telegram bot. Your Telegram bot token is kept on our server to send those messages and is never shown again after you save it.</p>
       <h2>Payments</h2>
-      <p>Payments are handled by Razorpay. We receive the order and payment identifiers and the amount, never your card or bank details.</p>
+      <p>Payments are handled securely by Stripe and Cryptocurrency providers. We receive only transaction identifiers and order amounts, never your card, banking or private key details.</p>
       <h2>Who can see your data</h2>
       <p>Only you can open your files, history and documents. Administrators can see account details, usage totals and payment status to run the service, but not your file names, document text or AI conversations. Administrators can see the domain names you monitor and their expiry dates, so they can run the reminder checks.</p>
       <h2>Security</h2>

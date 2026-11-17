@@ -1,5 +1,5 @@
 import express from 'express';
-import { aiConfigured, config, emailEnabled, paymentsConfigured } from '../config.js';
+import { aiConfigured, config, cryptoConfigured, emailEnabled, paymentsConfigured, stripeConfigured } from '../config.js';
 import { getSettings } from '../settings.js';
 import { planCatalog } from '../plans.js';
 
@@ -12,10 +12,13 @@ publicRouter.get('/config', (req, res) => {
     ok: true,
     app: { name: 'PDF Genius AI' },
     plans: planCatalog(),
-    pro: { priceInr: s.proPriceInr, currency: 'INR', oneTime: true },
+    pro: { price: s.proPriceUsd || s.proPriceInr || 30, priceUsd: s.proPriceUsd || s.proPriceInr || 30, priceInr: s.proPriceUsd || s.proPriceInr || 30, currency: 'USD', billingPeriod: 'year', oneTime: false },
     features: {
       ai: aiConfigured(),
       payments: paymentsConfigured(),
+      stripe: stripeConfigured(),
+      crypto: cryptoConfigured(),
+      razorpay: Boolean(config.razorpay.keyId && config.razorpay.keySecret),
       email: emailEnabled(),
       emailVerificationRequired: config.mail.requireVerification,
     },

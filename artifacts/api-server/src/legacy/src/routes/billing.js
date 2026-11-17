@@ -2,13 +2,15 @@ import express from 'express';
 import { z } from 'zod';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { ApiError, asyncHandler, conflict, notFound } from '../lib/errors.js';
-import { config, paymentsConfigured } from '../config.js';
+import { config, cryptoConfigured, paymentsConfigured, stripeConfigured } from '../config.js';
 import { db, logActivity } from '../db.js';
 import { getSettings } from '../settings.js';
 import { getUsage } from '../services/usage.js';
 import { limitsFor } from '../plans.js';
 import { activateProForOrder, paymentView } from '../services/payments.js';
 import { createOrder, fetchPayment, verifyPaymentSignature, verifyWebhookSignature } from '../services/razorpay.js';
+import { createCheckoutSession, fetchCheckoutSession, verifyStripeWebhookSignature } from '../services/stripe.js';
+import { createCryptoInvoice, fetchCryptoPayment, verifyCryptoIpnSignature } from '../services/crypto.js';
 import { getUserById, publicUser } from '../services/auth.js';
 
 export const billingRouter = express.Router();
@@ -22,7 +24,10 @@ billingRouter.post(
   requireVerified,
   asyncHandler(async (req, res) => {
     if (req.user.plan === 'pro') throw conflict('You already have Pro. Thank you for your support!', 'ALREADY_PRO');
-    const amount = getSettings().proPriceInr * 100;
+    const s = getSettings();
+    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const amount = price * 100;
+    const currency = s.currency || 'USD';
 
     let order = db
       .prepare("SELECT * FROM payments WHERE user_id = ? AND status = 'created' AND amount = ? AND created_at > ? ORDER BY id DESC LIMIT 1")
@@ -31,11 +36,12 @@ billingRouter.post(
     if (!order) {
       const created = await createOrder({
         amountPaise: amount,
+        currency,
         receipt: 'pg_' + req.user.id + '_' + Date.now().toString(36),
-        notes: { userId: String(req.user.id), plan: 'pro' },
+        notes: { userId: String(req.user.id), plan: 'pro', period: 'year' },
       });
       db.prepare('INSERT INTO payments (user_id, user_email, razorpay_order_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(req.user.id, req.user.email, created.id, amount, 'INR', 'created', Date.now());
+        .run(req.user.id, req.user.email, created.id, amount, currency, 'created', Date.now());
       order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ?').get(created.id);
       logActivity(req.user.id, 'checkout_started', 'Order ' + created.id, req.ip);
     }
@@ -48,7 +54,7 @@ billingRouter.post(
         amount: order.amount,
         currency: order.currency,
         name: 'PDF Genius AI',
-        description: 'Pro plan, one-time payment',
+        description: `Pro plan, $${price}/year`,
         prefill: { name: req.user.name, email: req.user.email },
       },
     });
@@ -105,6 +111,125 @@ billingRouter.post(
   }),
 );
 
+// ------------------------------------------------------------------ Stripe Integration
+billingRouter.post(
+  '/stripe/session',
+  requireVerified,
+  asyncHandler(async (req, res) => {
+    if (req.user.plan === 'pro') throw conflict('You already have Pro. Thank you for your support!', 'ALREADY_PRO');
+    const s = getSettings();
+    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const amountCents = price * 100;
+    const successUrl = `${config.appUrl}/billing?stripe_session_id={CHECKOUT_SESSION_ID}&stripe_success=true`;
+    const cancelUrl = `${config.appUrl}/billing?stripe_canceled=true`;
+
+    const session = await createCheckoutSession({
+      userId: req.user.id,
+      userEmail: req.user.email,
+      amountCents,
+      successUrl,
+      cancelUrl,
+    });
+
+    db.prepare('INSERT INTO payments (user_id, user_email, razorpay_order_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(req.user.id, req.user.email, session.id, amountCents, 'USD', 'created', Date.now());
+
+    logActivity(req.user.id, 'checkout_started', 'Stripe checkout session ' + session.id, req.ip);
+
+    res.status(201).json({ ok: true, url: session.url, sessionId: session.id });
+  }),
+);
+
+billingRouter.post(
+  '/stripe/verify',
+  asyncHandler(async (req, res) => {
+    const { sessionId } = z.object({ sessionId: z.string().min(5).max(200) }).parse(req.body);
+    const session = await fetchCheckoutSession(sessionId);
+    if (!session) throw notFound('That Stripe checkout session was not found.');
+
+    if (session.payment_status !== 'paid') {
+      throw new ApiError(409, 'PAYMENT_NOT_COMPLETED', 'This payment has not completed yet.');
+    }
+
+    const order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ? AND user_id = ?').get(session.id, req.user.id);
+    if (!order) throw notFound('Order record not found on your account.');
+
+    const result = activateProForOrder({
+      orderId: session.id,
+      paymentId: String(session.payment_intent || session.id),
+      via: 'stripe_checkout',
+      expectedUserId: req.user.id,
+      paidAmount: order.amount,
+    });
+
+    if (!result.ok) {
+      if (result.reason === 'payment_reused') throw conflict('That payment has already been credited.');
+      throw new ApiError(400, 'ACTIVATION_FAILED', 'Could not activate Pro. Please contact support.');
+    }
+
+    const user = getUserById(req.user.id);
+    res.json({ ok: true, already: Boolean(result.already), user: publicUser(user), usage: getUsage(user), limits: limitsFor(user.plan) });
+  }),
+);
+
+// ------------------------------------------------------------------ Crypto Integration (NOWPayments)
+billingRouter.post(
+  '/crypto/invoice',
+  requireVerified,
+  asyncHandler(async (req, res) => {
+    if (req.user.plan === 'pro') throw conflict('You already have Pro. Thank you for your support!', 'ALREADY_PRO');
+    const s = getSettings();
+    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const amount = price * 100;
+    const orderId = 'pg_crypto_' + req.user.id + '_' + Date.now().toString(36);
+    const successUrl = `${config.appUrl}/billing?crypto_success=true`;
+    const cancelUrl = `${config.appUrl}/billing`;
+
+    const invoice = await createCryptoInvoice({
+      userId: req.user.id,
+      userEmail: req.user.email,
+      amountUsd: price,
+      orderId,
+      successUrl,
+      cancelUrl,
+    });
+
+    db.prepare('INSERT INTO payments (user_id, user_email, razorpay_order_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(req.user.id, req.user.email, orderId, amount, 'USD', 'created', Date.now());
+
+    logActivity(req.user.id, 'checkout_started', 'Crypto invoice ' + invoice.id + ' (' + orderId + ')', req.ip);
+
+    res.status(201).json({ ok: true, invoiceUrl: invoice.invoiceUrl, orderId });
+  }),
+);
+
+// ------------------------------------------------------------------ Development Upgrade Simulation
+billingRouter.post(
+  '/dev-simulate',
+  requireVerified,
+  asyncHandler(async (req, res) => {
+    if (config.isProd) throw new ApiError(403, 'FORBIDDEN', 'Dev simulation is only available in development mode.');
+    const s = getSettings();
+    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const amount = price * 100;
+    const orderId = 'dev_sim_' + req.user.id + '_' + Date.now().toString(36);
+
+    db.prepare('INSERT INTO payments (user_id, user_email, razorpay_order_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(req.user.id, req.user.email, orderId, amount, 'USD', 'created', Date.now());
+
+    activateProForOrder({
+      orderId,
+      paymentId: 'pay_' + orderId,
+      via: 'dev_simulation',
+      expectedUserId: req.user.id,
+      paidAmount: amount,
+    });
+
+    const user = getUserById(req.user.id);
+    res.json({ ok: true, user: publicUser(user), usage: getUsage(user), limits: limitsFor(user.plan) });
+  }),
+);
+
 billingRouter.get('/payments', (req, res) => {
   const rows = db.prepare('SELECT * FROM payments WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50').all(req.user.id);
   res.json({ ok: true, items: rows.map(paymentView) });
@@ -140,6 +265,65 @@ export function razorpayWebhook(req, res) {
       if (!result.ok) console.warn('[billing] webhook ' + type + ' not applied for order ' + orderId + ': ' + result.reason);
     } else {
       console.warn('[billing] webhook ' + type + ' ignored: it did not include an order, a payment and an amount.');
+    }
+  }
+  res.json({ ok: true });
+}
+
+export function stripeWebhook(req, res) {
+  const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+  if (!config.stripe.webhookSecret) {
+    return res.status(503).json({ ok: false, error: { code: 'WEBHOOK_NOT_CONFIGURED', message: 'Stripe webhook secret is not configured.' } });
+  }
+  if (!verifyStripeWebhookSignature(raw, req.get('stripe-signature'))) {
+    return res.status(400).json({ ok: false, error: { code: 'INVALID_SIGNATURE', message: 'Invalid Stripe signature.' } });
+  }
+
+  let event;
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return res.status(400).json({ ok: false, error: { code: 'BAD_JSON', message: 'Invalid payload.' } });
+  }
+
+  if (event?.type === 'checkout.session.completed') {
+    const session = event.data?.object;
+    if (session?.id && session?.payment_status === 'paid') {
+      const order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ?').get(session.id);
+      if (order) {
+        activateProForOrder({
+          orderId: session.id,
+          paymentId: String(session.payment_intent || session.id),
+          via: 'stripe_webhook',
+          paidAmount: order.amount,
+        });
+      }
+    }
+  }
+  res.json({ ok: true });
+}
+
+export function cryptoWebhook(req, res) {
+  const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+  let body = req.body;
+  if (typeof body === 'string' || Buffer.isBuffer(body)) {
+    try { body = JSON.parse(raw); } catch { return res.status(400).json({ ok: false }); }
+  }
+  if (config.crypto.ipnSecret && !verifyCryptoIpnSignature(body, req.get('x-nowpayments-sig'))) {
+    return res.status(400).json({ ok: false, error: 'Invalid IPN signature.' });
+  }
+
+  const status = body?.payment_status;
+  const orderId = body?.order_id;
+  if (['finished', 'confirmed', 'sending'].includes(status) && orderId) {
+    const order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ?').get(orderId);
+    if (order) {
+      activateProForOrder({
+        orderId,
+        paymentId: String(body.payment_id || body.invoice_id || orderId),
+        via: 'crypto_ipn',
+        paidAmount: order.amount,
+      });
     }
   }
   res.json({ ok: true });

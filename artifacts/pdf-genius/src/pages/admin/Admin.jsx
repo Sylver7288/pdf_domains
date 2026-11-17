@@ -46,7 +46,7 @@ export function AdminOverview() {
       <PageHead
         title="Admin overview"
         subtitle="Platform health, usage and revenue."
-        actions={<><SystemFlag ok={system.aiConfigured} label="Gemini" /><SystemFlag ok={system.paymentsConfigured} label="Razorpay" /></>}
+        actions={<><SystemFlag ok={system.aiConfigured} label="Gemini" /><SystemFlag ok={system.stripeConfigured} label="Stripe" /><SystemFlag ok={system.cryptoConfigured} label="Crypto" /></>}
       />
 
       <div className="grid grid-4 mb-2">

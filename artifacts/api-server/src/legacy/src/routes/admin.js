@@ -2,7 +2,7 @@ import express from 'express';
 import { z } from 'zod';
 import { requireAdmin } from '../middleware/auth.js';
 import { ApiError, asyncHandler, notFound } from '../lib/errors.js';
-import { aiConfigured, paymentsConfigured } from '../config.js';
+import { aiConfigured, config, cryptoConfigured, paymentsConfigured, stripeConfigured } from '../config.js';
 import { db, logAdmin, logActivity } from '../db.js';
 import { DAY, startOfUtcDay } from '../lib/util.js';
 import { getSettings, updateSettings, settingsSchema } from '../settings.js';
@@ -66,7 +66,12 @@ adminRouter.get('/stats', (req, res) => {
     storage: { bytes: storage.bytes, files: storage.files },
     tools,
     series,
-    system: { aiConfigured: aiConfigured(), paymentsConfigured: paymentsConfigured() },
+    system: {
+      aiConfigured: aiConfigured(),
+      paymentsConfigured: paymentsConfigured(),
+      stripeConfigured: stripeConfigured(),
+      cryptoConfigured: cryptoConfigured(),
+    },
   });
 });
 
@@ -326,16 +331,97 @@ adminRouter.post(
 );
 
 adminRouter.get('/settings', (req, res) => {
-  res.json({ ok: true, settings: getSettings(), automaticFeatures: automaticFeatures(), system: { aiConfigured: aiConfigured(), paymentsConfigured: paymentsConfigured() } });
+  const current = getSettings();
+  res.json({
+    ok: true,
+    settings: {
+      ...current,
+      stripePublishableKey: current.stripePublishableKey || process.env.STRIPE_PUBLISHABLE_KEY || '',
+      stripeSecretKey: current.stripeSecretKey ? '••••••••' : '',
+      stripeWebhookSecret: current.stripeWebhookSecret ? '••••••••' : '',
+      nowpaymentsApiKey: current.nowpaymentsApiKey ? '••••••••' : '',
+      nowpaymentsIpnSecret: current.nowpaymentsIpnSecret ? '••••••••' : '',
+      nowpaymentsSandbox: typeof current.nowpaymentsSandbox === 'boolean' ? current.nowpaymentsSandbox : config.crypto.sandbox,
+      geminiApiKey: current.geminiApiKey ? '••••••••' : '',
+    },
+    secretsConfigured: {
+      stripeSecretKey: Boolean(config.stripe.secretKey),
+      stripePublishableKey: Boolean(config.stripe.publishableKey),
+      stripeWebhookSecret: Boolean(config.stripe.webhookSecret),
+      nowpaymentsApiKey: Boolean(config.crypto.apiKey),
+      nowpaymentsIpnSecret: Boolean(config.crypto.ipnSecret),
+      geminiApiKey: Boolean(config.gemini.apiKey),
+    },
+    automaticFeatures: automaticFeatures(),
+    system: {
+      aiConfigured: aiConfigured(),
+      paymentsConfigured: paymentsConfigured(),
+      stripeConfigured: stripeConfigured(),
+      cryptoConfigured: cryptoConfigured(),
+    },
+  });
 });
 
 adminRouter.put('/settings', (req, res) => {
   const patch = settingsSchema.partial().strict().parse(req.body);
   const before = getSettings();
+
+  const secretKeys = ['stripeSecretKey', 'stripeWebhookSecret', 'nowpaymentsApiKey', 'nowpaymentsIpnSecret', 'geminiApiKey'];
+  for (const key of secretKeys) {
+    if (patch[key] !== undefined) {
+      const val = String(patch[key] || '').trim();
+      if (val === '__CLEAR__') {
+        patch[key] = '';
+      } else if (val === '' || val.startsWith('••••')) {
+        patch[key] = before[key] || '';
+      } else {
+        patch[key] = val;
+      }
+    }
+  }
+
   const settings = updateSettings(patch);
   const changed = Object.keys(patch).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(settings[k]));
-  if (changed.length) logAdmin(req.user, 'settings.update', null, Object.fromEntries(changed.map((k) => [k, { from: before[k], to: settings[k] }])));
-  res.json({ ok: true, settings, automaticFeatures: automaticFeatures() });
+  if (changed.length) {
+    const auditPayload = Object.fromEntries(
+      changed.map((k) => {
+        if (secretKeys.includes(k)) {
+          return [k, { from: before[k] ? '[configured]' : '[empty]', to: settings[k] ? '[configured]' : '[empty]' }];
+        }
+        return [k, { from: before[k], to: settings[k] }];
+      })
+    );
+    logAdmin(req.user, 'settings.update', null, auditPayload);
+  }
+
+  res.json({
+    ok: true,
+    settings: {
+      ...settings,
+      stripePublishableKey: settings.stripePublishableKey || process.env.STRIPE_PUBLISHABLE_KEY || '',
+      stripeSecretKey: settings.stripeSecretKey ? '••••••••' : '',
+      stripeWebhookSecret: settings.stripeWebhookSecret ? '••••••••' : '',
+      nowpaymentsApiKey: settings.nowpaymentsApiKey ? '••••••••' : '',
+      nowpaymentsIpnSecret: settings.nowpaymentsIpnSecret ? '••••••••' : '',
+      nowpaymentsSandbox: typeof settings.nowpaymentsSandbox === 'boolean' ? settings.nowpaymentsSandbox : config.crypto.sandbox,
+      geminiApiKey: settings.geminiApiKey ? '••••••••' : '',
+    },
+    secretsConfigured: {
+      stripeSecretKey: Boolean(config.stripe.secretKey),
+      stripePublishableKey: Boolean(config.stripe.publishableKey),
+      stripeWebhookSecret: Boolean(config.stripe.webhookSecret),
+      nowpaymentsApiKey: Boolean(config.crypto.apiKey),
+      nowpaymentsIpnSecret: Boolean(config.crypto.ipnSecret),
+      geminiApiKey: Boolean(config.gemini.apiKey),
+    },
+    automaticFeatures: automaticFeatures(),
+    system: {
+      aiConfigured: aiConfigured(),
+      paymentsConfigured: paymentsConfigured(),
+      stripeConfigured: stripeConfigured(),
+      cryptoConfigured: cryptoConfigured(),
+    },
+  });
 });
 
 adminRouter.post(

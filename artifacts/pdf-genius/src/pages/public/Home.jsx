@@ -91,7 +91,7 @@ export default function Home() {
             <ul className="hero-points">
               <li><Check size={16} /> {free ? `${free.pdfOps} free PDF operations and ${free.aiQueries} AI queries` : 'A free allowance to start'}</li>
               <li><Check size={16} /> No credit card</li>
-              <li><Check size={16} /> Pro is one payment, not a subscription</li>
+              <li><Check size={16} /> Upgrade to Pro anytime ($30/year)</li>
             </ul>
           </div>
           <HeroVisual />
@@ -240,8 +240,8 @@ export default function Home() {
         <div className="container">
           <div className="section-head">
             <span className="eyebrow">Pricing</span>
-            <h2 id="pricing-h">Simple pricing. Pay once.</h2>
-            <p>Start free. Upgrade to Pro with a single payment when you need more.</p>
+            <h2 id="pricing-h">Simple pricing. Billed yearly.</h2>
+            <p>Start free. Upgrade to Pro with a simple yearly payment of $30 when you need more.</p>
           </div>
           <PricingCards />
         </div>

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { degrees } from 'pdf-lib';
-import { loadPdfDoc, parsePageSpec, rangesToIndices, stamp } from './common.js';
+import { PdfError, loadPdfDoc, parsePageSpec, rangesToIndices, stamp } from './common.js';
 
 export async function rotate({ inputs, outPath, options }) {
   const file = inputs[0];
@@ -28,6 +28,9 @@ export async function rotate({ inputs, outPath, options }) {
 
   stamp(doc);
   const bytes = await doc.save();
+  if (options.maxOutputBytes && bytes.length > options.maxOutputBytes) {
+    throw new PdfError('OUTPUT_TOO_LARGE', 'The rotated file would be larger than ' + Math.round(options.maxOutputBytes / 1048576) + ' MB.', 400);
+  }
   await fs.writeFile(outPath, bytes);
 
   return {

@@ -1,12 +1,15 @@
 import { z } from 'zod';
 import { db } from './db.js';
-import { config } from './config.js';
+import { registerRuntimeSettings } from './config.js';
 
 // Platform settings the administrator can change at runtime.
 export const SETTINGS_DEFAULTS = {
   freePdfOps: 3,
   freeAiQueries: 5,
-  proPriceInr: 109,
+  proPriceInr: 30,
+  proPriceUsd: 30,
+  currency: 'USD',
+  billingPeriod: 'year',
   proAiDailyLimit: 200,
   freeMaxFileMb: 10,
   proMaxFileMb: 50,
@@ -18,12 +21,21 @@ export const SETTINGS_DEFAULTS = {
   geminiModel: '',
   freeMaxDomains: 10,
   proMaxDomains: 500,
+  // Payment gateways & API keys (can be configured in admin panel or via .env)
+  stripeSecretKey: '',
+  stripePublishableKey: '',
+  stripeWebhookSecret: '',
+  nowpaymentsApiKey: '',
+  nowpaymentsIpnSecret: '',
+  nowpaymentsSandbox: false,
+  geminiApiKey: '',
   // What the price cards say. An empty feature list means "build it from the plan limits".
   proComparePriceInr: 0,
+  proComparePriceUsd: 0,
   freeTagline: 'Everything you need to try it out.',
   proTagline: 'For everyday work with no limits to worry about.',
   freePriceNote: 'forever',
-  proPriceNote: 'one-time payment',
+  proPriceNote: '/ year',
   proRibbon: 'Best value',
   freeFeatures: [],
   proFeatures: [],
@@ -37,6 +49,9 @@ export const settingsSchema = z.object({
   freePdfOps: z.number().int().min(0).max(1000),
   freeAiQueries: z.number().int().min(0).max(1000),
   proPriceInr: z.number().int().min(1).max(100000),
+  proPriceUsd: z.number().int().min(1).max(100000).optional(),
+  currency: z.string().default('USD').optional(),
+  billingPeriod: z.string().default('year').optional(),
   proAiDailyLimit: z.number().int().min(0).max(100000),
   freeMaxFileMb: z.number().int().min(1).max(200),
   proMaxFileMb: z.number().int().min(1).max(200),
@@ -48,7 +63,15 @@ export const settingsSchema = z.object({
   geminiModel: z.string().trim().max(80).regex(/^[a-zA-Z0-9._-]*$/, 'Model name may only contain letters, numbers, dots, dashes and underscores'),
   freeMaxDomains: z.number().int().min(0).max(10000),
   proMaxDomains: z.number().int().min(0).max(10000),
+  stripeSecretKey: z.string().trim().default('').optional(),
+  stripePublishableKey: z.string().trim().default('').optional(),
+  stripeWebhookSecret: z.string().trim().default('').optional(),
+  nowpaymentsApiKey: z.string().trim().default('').optional(),
+  nowpaymentsIpnSecret: z.string().trim().default('').optional(),
+  nowpaymentsSandbox: z.boolean().default(false).optional(),
+  geminiApiKey: z.string().trim().default('').optional(),
   proComparePriceInr: z.number().int().min(0).max(1000000),
+  proComparePriceUsd: z.number().int().min(0).max(1000000).optional(),
   freeTagline: z.string().trim().max(120),
   proTagline: z.string().trim().max(120),
   freePriceNote: z.string().trim().max(40),
@@ -101,4 +124,20 @@ export function updateSettings(patch) {
   return next;
 }
 
-export const geminiModel = () => getSettings().geminiModel || config.gemini.model;
+export const geminiModel = () => getSettings().geminiModel || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+
+export const getStripeSecretKey = () => getSettings().stripeSecretKey || process.env.STRIPE_SECRET_KEY || '';
+export const getStripePublishableKey = () => getSettings().stripePublishableKey || process.env.STRIPE_PUBLISHABLE_KEY || '';
+export const getStripeWebhookSecret = () => getSettings().stripeWebhookSecret || process.env.STRIPE_WEBHOOK_SECRET || '';
+
+export const getNowPaymentsApiKey = () => getSettings().nowpaymentsApiKey || process.env.NOWPAYMENTS_API_KEY || '';
+export const getNowPaymentsIpnSecret = () => getSettings().nowpaymentsIpnSecret || process.env.NOWPAYMENTS_IPN_SECRET || '';
+export const getNowPaymentsSandbox = () => {
+  const s = getSettings();
+  if (typeof s.nowpaymentsSandbox === 'boolean') return s.nowpaymentsSandbox;
+  return ['1', 'true', 'yes', 'on'].includes(String(process.env.NOWPAYMENTS_SANDBOX || '').toLowerCase());
+};
+
+export const getGeminiApiKey = () => getSettings().geminiApiKey || process.env.GEMINI_API_KEY || '';
+
+registerRuntimeSettings(getSettings);

@@ -87,6 +87,9 @@ export async function watermark({ inputs, outPath, options }) {
 
   stamp(doc);
   const bytes = await doc.save();
+  if (options.maxOutputBytes && bytes.length > options.maxOutputBytes) {
+    throw new PdfError('OUTPUT_TOO_LARGE', 'The watermarked file would be larger than ' + Math.round(options.maxOutputBytes / 1048576) + ' MB.', 400);
+  }
   await fs.writeFile(outPath, bytes);
   return {
     filename: (file.name || 'document.pdf').replace(/\.pdf$/i, '') + '-watermarked.pdf',

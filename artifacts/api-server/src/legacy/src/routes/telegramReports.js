@@ -6,7 +6,8 @@ import {
 } from '@workspace/api-zod';
 import { requireAuth, requireVerified } from '../middleware/auth.js';
 import { assertFailoverAccess } from '../services/rotations.js';
-import { asyncHandler } from '../lib/errors.js';
+import { asyncHandler, ApiError } from '../lib/errors.js';
+import { config } from '../config.js';
 import {
   getTelegramReportSettings, saveTelegramReportSettings, disconnectTelegramReports,
   listTelegramReports, pollTelegramReports,
@@ -14,10 +15,16 @@ import {
 
 export const telegramReportsRouter = express.Router();
 telegramReportsRouter.use(requireAuth, (req, res, next) => { assertFailoverAccess(req.user); next(); });
+const skipInTests = () => config.isTest && !process.env.TEST_RATE_LIMITS;
 const limited = rateLimit({
-  windowMs: 60 * 1000, limit: 6, standardHeaders: 'draft-7', legacyHeaders: false,
-  keyGenerator: (req) => String(req.user.id),
-  handler: (_req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Wait a minute before checking or saving again.' } }),
+  windowMs: 60 * 1000,
+  limit: 6,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: skipInTests,
+  keyGenerator: (req) => 'user:' + (req.user?.id ?? 'anon'),
+  validate: { keyGeneratorIpFallback: false },
+  handler: (req, res, next) => next(new ApiError(429, 'RATE_LIMITED', 'Wait a minute before checking or saving again.')),
 });
 telegramReportsRouter.get('/settings', (req, res) =>
   res.json(GetTelegramReportSettingsResponse.parse(getTelegramReportSettings(req.user.id))));

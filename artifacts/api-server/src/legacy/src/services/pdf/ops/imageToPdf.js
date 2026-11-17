@@ -75,6 +75,9 @@ export async function imageToPdf({ inputs, outPath, options }) {
 
   stamp(doc);
   const bytes = await doc.save();
+  if (options.maxOutputBytes && bytes.length > options.maxOutputBytes) {
+    throw new PdfError('OUTPUT_TOO_LARGE', 'The converted file would be larger than ' + Math.round(options.maxOutputBytes / 1048576) + ' MB.', 400);
+  }
   await fs.writeFile(outPath, bytes);
   const filename = inputs.length === 1 ? baseName(inputs[0].name, 'image') + '.pdf' : 'images.pdf';
   return {

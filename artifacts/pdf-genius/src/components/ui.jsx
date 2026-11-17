@@ -92,10 +92,10 @@ export function Alert({ kind = 'info', children, action }) {
 export function Empty({ icon: Icon, title, children, action }) {
   return (
     <div className="empty">
-      {Icon && <Icon />}
+      {Icon && <Icon className="empty-icon" />}
       <h3>{title}</h3>
       {children && <p>{children}</p>}
-      {action && <div className="mt-2">{action}</div>}
+      {action && <div className="mt-2 empty-action">{action}</div>}
     </div>
   );
 }

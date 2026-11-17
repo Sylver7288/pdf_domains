@@ -54,8 +54,9 @@
 .table-actions > * + * { margin-left: 6px; }
 .pager { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 0.86rem; color: var(--text-2); }
 .empty { text-align: center; padding: 48px 20px; color: var(--text-2); }
-.empty svg { width: 36px; height: 36px; margin: 0 auto 12px; color: var(--text-3); }
+.empty > svg, .empty-icon { width: 36px; height: 36px; margin: 0 auto 12px; color: var(--text-3); display: block; }
 .empty h3 { color: var(--text); margin-bottom: 6px; }
+.empty .btn svg { width: 1em; height: 1em; margin: 0; color: inherit; }
 
 /* Mobile: tables become stacked cards */
 @media (max-width: 720px) {

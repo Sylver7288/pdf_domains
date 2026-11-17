@@ -13,7 +13,7 @@ interface DiscoveredComponent {
   importPath: string;
 }
 
-export function mockupPreviewPlugin(): Plugin {
+export function mockupPreviewPlugin(): any {
   let root = "";
   let currentSource = "";
   let watcher: FSWatcher | null = null;
@@ -118,7 +118,7 @@ export function mockupPreviewPlugin(): Plugin {
     name: "mockup-preview",
     enforce: "pre",
 
-    configResolved(config) {
+    configResolved(config: any) {
       root = config.root;
     },
 
@@ -126,7 +126,7 @@ export function mockupPreviewPlugin(): Plugin {
       await refresh();
     },
 
-    async configureServer(viteServer) {
+    async configureServer(viteServer: any) {
       await refresh();
 
       const mockupsAbsDir = getMockupsAbsDir();
@@ -155,12 +155,12 @@ export function mockupPreviewPlugin(): Plugin {
         }
       });
 
-      viteServer.middlewares.use((req, res, next) => {
+      viteServer.middlewares.use((req: any, res: any, next: any) => {
         const requestUrl = new URL(req.url ?? "/", "http://127.0.0.1");
         const pathname = requestUrl.pathname;
         const originalEnd = res.end.bind(res);
 
-        res.end = ((...args: Parameters<typeof originalEnd>) => {
+        res.end = ((...args: any[]) => {
           if (res.statusCode === 404 && shouldAutoRescan(pathname)) {
             void refresh();
           }

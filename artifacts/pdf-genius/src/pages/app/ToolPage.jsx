@@ -42,6 +42,7 @@ function summarise(tool, op) {
     case 'watermark': return [`Added the watermark to ${m.watermarkedPages} of ${m.pages} pages.`];
     case 'image-to-pdf': return [`Created a ${m.pages} page PDF from ${m.images} image${m.images === 1 ? '' : 's'}.`];
     case 'pdf-to-image': return [`Converted ${m.pages} page${m.pages === 1 ? '' : 's'} at ${m.dpi} DPI as ${String(m.format).toUpperCase()}.`];
+    case 'rotate': return [`Rotated ${m.rotatedPages || m.pages} page${(m.rotatedPages || m.pages) === 1 ? '' : 's'} by ${m.rotation}°.`];
     default: return [];
   }
 }

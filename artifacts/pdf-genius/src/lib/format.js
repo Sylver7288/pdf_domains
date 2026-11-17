@@ -30,14 +30,31 @@ export function timeAgo(ts) {
   return formatDate(ts);
 }
 
-export function formatInr(paise, { decimals = false } = {}) {
-  const rupees = (paise ?? 0) / 100;
-  return new Intl.NumberFormat('en-IN', {
+export function formatUsd(cents, { decimals = false } = {}) {
+  const dollars = (cents ?? 0) / 100;
+  return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'INR',
+    currency: 'USD',
     minimumFractionDigits: decimals ? 2 : 0,
     maximumFractionDigits: decimals ? 2 : 0,
-  }).format(rupees);
+  }).format(dollars);
+}
+
+export function formatInr(paise, { decimals = false } = {}) {
+  return formatUsd(paise, { decimals });
+}
+
+export function formatMoney(cents, currency = 'USD', opts = {}) {
+  if (currency === 'INR') {
+    const rupees = (cents ?? 0) / 100;
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      minimumFractionDigits: opts.decimals ? 2 : 0,
+      maximumFractionDigits: opts.decimals ? 2 : 0,
+    }).format(rupees);
+  }
+  return formatUsd(cents, opts);
 }
 
 export const formatNumber = (n) => new Intl.NumberFormat('en-IN').format(n ?? 0);

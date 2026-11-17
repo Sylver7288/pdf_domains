@@ -86,7 +86,7 @@ export function automaticFeatures() {
       'AI reads up to 400,000 characters of a document',
       ...(pro.maxDomains ? [`Domain expiry alerts for up to ${pro.maxDomains} domains`] : []),
       `Domain failover for up to ${pro.maxFailoverGroups} groups with up to ${pro.maxFailoverTargets} targets per group`,
-      'One-time payment, no subscription',
+      'Yearly payment, cancel anytime',
     ],
   };
 }
@@ -96,10 +96,14 @@ export function automaticFeatures() {
 export function planCatalog() {
   const s = getSettings();
   const auto = automaticFeatures();
+  const proPrice = s.proPriceUsd ?? s.proPriceInr ?? 30;
+  const proComparePrice = s.proComparePriceUsd ?? s.proComparePriceInr ?? null;
   return {
     free: {
       id: 'free',
       name: 'Free',
+      price: 0,
+      currency: 'USD',
       priceInr: 0,
       tagline: s.freeTagline,
       priceNote: s.freePriceNote,
@@ -110,10 +114,16 @@ export function planCatalog() {
     pro: {
       id: 'pro',
       name: 'Pro',
-      priceInr: s.proPriceInr,
-      comparePriceInr: s.proComparePriceInr || null,
+      price: proPrice,
+      priceUsd: proPrice,
+      priceInr: proPrice,
+      comparePrice: proComparePrice,
+      comparePriceUsd: proComparePrice,
+      comparePriceInr: proComparePrice,
+      currency: s.currency || 'USD',
+      billingPeriod: s.billingPeriod || 'year',
       tagline: s.proTagline,
-      priceNote: s.proPriceNote,
+      priceNote: s.proPriceNote || '/ year',
       ribbon: s.proRibbon,
       limits: limitsFor('pro'),
       features: s.proFeatures.length ? s.proFeatures : auto.pro,

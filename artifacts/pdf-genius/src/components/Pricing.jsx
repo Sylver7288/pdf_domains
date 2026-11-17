@@ -2,14 +2,16 @@ import { Link } from 'react-router-dom';
 import { Check, Crown, Minus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useConfig } from '../context/AppContext.jsx';
-import { formatInr } from '../lib/format.js';
+import { formatUsd } from '../lib/format.js';
 
 // A plan price with its optional crossed-out "was" price and the short note beside it.
-export function PriceTag({ amountInr, compareInr, note }) {
+export function PriceTag({ amountInr, amountUsd, amount, compareInr, compareUsd, compare, note }) {
+  const amt = amount ?? amountUsd ?? amountInr ?? 0;
+  const cmp = compare ?? compareUsd ?? compareInr;
   return (
     <div className="price">
-      {compareInr ? <s className="was" aria-label={"Was " + formatInr(compareInr * 100)}>{formatInr(compareInr * 100)}</s> : null}
-      <span className="amount">{formatInr(amountInr * 100)}</span>
+      {cmp ? <s className="was" aria-label={"Was " + formatUsd(cmp * 100)}>{formatUsd(cmp * 100)}</s> : null}
+      <span className="amount">{formatUsd(amt * 100)}</span>
       {note ? <span className="per">{note}</span> : null}
     </div>
   );
@@ -114,16 +116,17 @@ export function faqItems(config) {
   const f = config?.plans?.free?.limits;
   const p = config?.plans?.pro;
   const days = config?.retentionDays ?? 7;
+  const priceFormatted = formatUsd((p?.priceUsd ?? p?.priceInr ?? 30) * 100);
   return [
     {
       q: 'Is PDF Genius AI really free?',
       a: f
-        ? `Yes. Every account includes ${f.pdfOps} PDF operations and ${f.aiQueries} AI queries at no cost, with no credit card needed. When you want more, Pro is a single payment of ${formatInr((p?.priceInr ?? 109) * 100)}.`
+        ? `Yes. Every account includes ${f.pdfOps} PDF operations and ${f.aiQueries} AI queries at no cost, with no credit card needed. When you want more, Pro is ${priceFormatted} per year.`
         : 'Yes. Every account includes a free allowance of PDF operations and AI queries, with no credit card needed.',
     },
     {
-      q: 'Is Pro a subscription?',
-      a: `No. Pro is a one-time payment of ${formatInr((p?.priceInr ?? 109) * 100)}. There are no recurring charges. After your payment is verified, Pro unlocks on your account straight away.`,
+      q: 'Is Pro a yearly subscription?',
+      a: `Yes. Pro is ${priceFormatted} billed annually. You can cancel anytime. After your payment is verified, Pro unlocks on your account straight away.`,
     },
     {
       q: 'What do I get with Pro?',
@@ -151,7 +154,7 @@ export function faqItems(config) {
     },
     {
       q: 'How do payments work?',
-      a: 'Payments are handled by Razorpay, so you can pay with UPI, cards or net banking. We only unlock Pro after the payment signature has been verified on our server, and we never see your card details.',
+      a: 'Payments are handled securely by Stripe (Cards, Apple Pay, Google Pay) and NOWPayments (Cryptocurrency: USDT, BTC, ETH). We unlock Pro immediately after payment verification, and we never see or store your payment credentials.',
     },
     {
       q: 'Is anything sent to my browser that I should worry about?',

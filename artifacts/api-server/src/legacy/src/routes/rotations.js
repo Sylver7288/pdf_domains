@@ -285,7 +285,7 @@ manage.patch('/:groupId/targets/:targetId', (req, res) => {
           .run(Date.now(), id, targetId);
       }
       db.prepare('UPDATE rotation_groups SET updated_at = ? WHERE id = ?').run(Date.now(), id);
-      if (changedDestination || body.clearTelegramFailure === true) refreshGroupActiveTarget(id);
+      if (changedDestination || body.clearTelegramFailure === true || body.enabled !== undefined || body.priority !== undefined) refreshGroupActiveTarget(id);
     }).immediate();
   }
   res.json(UpdateRotationTargetResponse.parse(getRotationDetail(id, req.user.id)));
@@ -302,6 +302,7 @@ manage.delete('/:groupId/targets/:targetId', (req, res) => {
     db.prepare('DELETE FROM rotation_targets WHERE id = ? AND group_id = ?').run(targetId, id);
     db.prepare('UPDATE rotation_groups SET updated_at = ?, active_target_id = CASE WHEN active_target_id = ? THEN NULL ELSE active_target_id END WHERE id = ?')
       .run(Date.now(), targetId, id);
+    refreshGroupActiveTarget(id);
   }).immediate();
   res.status(204).end();
 });

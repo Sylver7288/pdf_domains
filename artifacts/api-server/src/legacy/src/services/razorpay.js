@@ -11,7 +11,7 @@ const timingSafeHexEqual = (a, b) => {
 const hmacHex = (secret, data) => crypto.createHmac('sha256', secret).update(data).digest('hex');
 
 // Creates an order on Razorpay. The amount is decided here on the server, never by the browser.
-export async function createOrder({ amountPaise, receipt, notes }) {
+export async function createOrder({ amountPaise, currency = 'USD', receipt, notes }) {
   if (!paymentsConfigured()) {
     throw new ApiError(503, 'PAYMENTS_NOT_CONFIGURED', 'Online payments are not set up on this server yet. Please contact support.');
   }
@@ -21,7 +21,7 @@ export async function createOrder({ amountPaise, receipt, notes }) {
     res = await fetch(config.razorpay.apiBase + '/orders', {
       method: 'POST',
       headers: { authorization: 'Basic ' + auth, 'content-type': 'application/json' },
-      body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt, notes }),
+      body: JSON.stringify({ amount: amountPaise, currency, receipt, notes }),
       signal: AbortSignal.timeout(20000),
     });
   } catch (e) {

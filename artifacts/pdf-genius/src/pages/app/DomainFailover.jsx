@@ -322,11 +322,24 @@ function FailoverGroupDetailContent() {
   };
   const toggleTarget = (target) => updateTargetStatus.mutate({ groupId, targetId: target.id, data: { enabled: !target.enabled } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`${target.label} ${target.enabled ? 'paused' : 'enabled'}.`); }, onError: (err) => toast.error(errorMessage(err, 'Could not update destination.')) });
   const restoreTarget = () => restoring && updateTargetStatus.mutate({ groupId, targetId: restoring.id, data: { clearTelegramFailure: true } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`${restoring.label} released. It is used again once server checks pass.`); setRestoring(null); }, onError: (err) => toast.error(errorMessage(err, 'Could not restore destination.')) });
-  const moveTarget = (target, index, direction) => {
+  const moveTarget = async (target, index, direction) => {
     const targetAt = targets[index + direction];
     if (!targetAt) return;
-    updateTargetStatus.mutate({ groupId, targetId: target.id, data: { priority: targetAt.priority } }, { onSuccess: invalidateDetail, onError: (err) => toast.error(errorMessage(err, 'Could not reorder destinations.')) });
-    updateTargetStatus.mutate({ groupId, targetId: targetAt.id, data: { priority: target.priority } }, { onSuccess: invalidateDetail, onError: (err) => toast.error(errorMessage(err, 'Could not reorder destinations.')) });
+    const reordered = [...targets];
+    reordered.splice(index, 1);
+    reordered.splice(index + direction, 0, target);
+    try {
+      for (let i = 0; i < reordered.length; i++) {
+        const expectedPriority = i + 1;
+        if (reordered[i].priority !== expectedPriority) {
+          await updateTargetStatus.mutateAsync({ groupId, targetId: reordered[i].id, data: { priority: expectedPriority } });
+        }
+      }
+      await invalidateDetail();
+      toast.success('Destinations reordered.');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not reorder destinations.'));
+    }
   };
   const removeTarget = () => deletingTarget && deleteTarget.mutate({ groupId, targetId: deletingTarget.id }, { onSuccess: async () => { await invalidateDetail(); toast.success('Destination removed.'); setDeletingTarget(null); }, onError: (err) => toast.error(errorMessage(err, 'Could not remove destination.')) });
   const removeGroup = () => deleteGroup.mutate({ groupId }, { onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: getListRotationGroupsQueryKey() }), client.invalidateQueries({ queryKey: getGetRotationSummaryQueryKey() })]); toast.success('Failover group deleted.'); navigate('/domains/failover'); }, onError: (err) => toast.error(errorMessage(err, 'Could not delete group.')) });

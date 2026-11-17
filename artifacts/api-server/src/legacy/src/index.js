@@ -1,4 +1,4 @@
-import { config } from './config.js';
+import { config, cryptoConfigured, stripeConfigured } from './config.js';
 import { db } from './db.js';
 import { createApp } from './app.js';
 import { seedAdmin } from './services/auth.js';
@@ -22,7 +22,9 @@ async function main() {
   const server = app.listen(config.port, () => {
     console.log('PDF Genius AI listening on ' + config.appUrl + ' (port ' + config.port + ', ' + config.env + ')');
     if (!config.gemini.apiKey) console.warn('[startup] GEMINI_API_KEY is not set: AI features will be unavailable.');
-    if (!config.razorpay.keyId || !config.razorpay.keySecret) console.warn('[startup] Razorpay keys are not set: online payments will be unavailable.');
+    if (!stripeConfigured() && !cryptoConfigured()) {
+      console.warn('[startup] Payment gateway keys (Stripe / Crypto) are not set: online payments will be unavailable.');
+    }
     if (config.mail.transport === 'none') console.warn('[startup] Email is not configured (SMTP_HOST): email verification and password reset are unavailable, so free allowances can be repeated with new addresses.');
     if (config.mail.transport === 'log') console.log('[startup] Development mail: emails are printed to this console instead of being sent.');
   });

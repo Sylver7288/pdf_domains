@@ -1,34 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Check, Crown, Lock, PartyPopper, Receipt, ShieldCheck } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Check, Coins, CreditCard, Crown, Lock, PartyPopper, Receipt, ShieldCheck, Sparkles } from 'lucide-react';
 import { get, post } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useConfig, useToast } from '../../context/AppContext.jsx';
-import { formatDate, formatDateTime, formatInr } from '../../lib/format.js';
+import { formatDate, formatDateTime, formatUsd } from '../../lib/format.js';
 import { Alert, Empty, PageHead, PageLoader } from '../../components/ui.jsx';
 import { ComparisonTable, PriceTag } from '../../components/Pricing.jsx';
 import { useTitle } from '../../components/layouts.jsx';
 import { useNeedsVerification } from '../../components/VerifyBanner.jsx';
-
-function loadCheckout() {
-  return new Promise((resolve, reject) => {
-    if (window.Razorpay) return resolve();
-    const existing = document.querySelector('script[data-razorpay]');
-    if (existing) {
-      existing.addEventListener('load', resolve);
-      existing.addEventListener('error', () => reject(new Error('load')));
-      return undefined;
-    }
-    const s = document.createElement('script');
-    s.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    s.async = true;
-    s.dataset.razorpay = '1';
-    s.onload = resolve;
-    s.onerror = () => reject(new Error('load'));
-    document.body.appendChild(s);
-    return undefined;
-  });
-}
 
 const STATUS = {
   paid: <span className="badge badge-success"><Check /> Paid</span>,
@@ -41,16 +21,20 @@ export default function Billing() {
   const { user, applySession } = useAuth();
   const { config } = useConfig();
   const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [payments, setPayments] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [pending, setPending] = useState(null); // paid at Razorpay but verification call failed
+  const [pending, setPending] = useState(null);
   const [justUpgraded, setJustUpgraded] = useState(false);
   const busyRef = useRef(false);
 
   const isPro = user.plan === 'pro';
-  const price = config?.pro?.priceInr ?? 109;
+  const price = config?.pro?.priceUsd ?? config?.pro?.priceInr ?? 30;
+  const stripeOn = config?.features?.stripe;
+  const cryptoOn = config?.features?.crypto;
   const paymentsOn = config?.features?.payments;
+  const isDev = config?.environment === 'development';
   const needsVerify = useNeedsVerification();
 
   const loadPayments = useCallback(async () => {
@@ -62,64 +46,91 @@ export default function Billing() {
   }, []);
   useEffect(() => { loadPayments(); }, [loadPayments]);
 
-  const verify = useCallback(async (response) => {
-    try {
-      const res = await post('/billing/verify', {
-        razorpay_order_id: response.razorpay_order_id,
-        razorpay_payment_id: response.razorpay_payment_id,
-        razorpay_signature: response.razorpay_signature,
-      });
-      applySession(res);
-      setJustUpgraded(true);
-      setPending(null);
-      toast.success('Payment verified. Pro is now active on your account!');
-      loadPayments();
-    } catch (e) {
-      // The money may have moved even though verification failed, so never ask the user to pay twice.
-      setPending({ paymentId: response.razorpay_payment_id, message: e.message });
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }, [applySession, loadPayments, toast]);
+  // Check URL query parameters upon returning from Stripe or Crypto gateways
+  useEffect(() => {
+    const sessionId = searchParams.get('stripe_session_id');
+    const stripeSuccess = searchParams.get('stripe_success');
+    const cryptoSuccess = searchParams.get('crypto_success');
+    const canceled = searchParams.get('stripe_canceled') || searchParams.get('canceled');
 
-  const pay = async () => {
+    if (canceled) {
+      toast.info('Payment was canceled. You were not charged.');
+      setSearchParams({}, { replace: true });
+    } else if (cryptoSuccess) {
+      toast.success('Crypto payment initiated! Pro unlocks automatically upon network confirmation.');
+      setSearchParams({}, { replace: true });
+      loadPayments();
+    } else if (sessionId && stripeSuccess) {
+      setBusy(true);
+      post('/billing/stripe/verify', { sessionId })
+        .then((res) => {
+          applySession(res);
+          setJustUpgraded(true);
+          toast.success('Payment verified! Pro is now active on your account.');
+          loadPayments();
+        })
+        .catch((err) => {
+          toast.error(err.message || 'Could not verify Stripe payment.');
+        })
+        .finally(() => {
+          setBusy(false);
+          setSearchParams({}, { replace: true });
+        });
+    }
+  }, [searchParams, setSearchParams, applySession, loadPayments, toast]);
+
+  const payWithStripe = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const { order } = await post('/billing/order');
-      try {
-        await loadCheckout();
-      } catch {
-        throw new Error('The payment window could not be loaded. Check your connection or disable any ad blocker, then try again.');
+      const res = await post('/billing/stripe/session');
+      if (res.url) {
+        window.location.href = res.url;
+      } else {
+        throw new Error('Stripe session URL was not returned.');
       }
-      const checkout = new window.Razorpay({
-        key: order.keyId,
-        amount: order.amount,
-        currency: order.currency,
-        name: order.name,
-        description: order.description,
-        order_id: order.orderId,
-        prefill: order.prefill,
-        theme: { color: '#4f46e5' },
-        handler: verify,
-        modal: {
-          ondismiss: () => {
-            busyRef.current = false;
-            setBusy(false);
-          },
-        },
-      });
-      checkout.on('payment.failed', (r) => {
-        setError(r?.error?.description || 'The payment did not go through. You have not been charged.');
-        busyRef.current = false;
-        setBusy(false);
-      });
-      checkout.open();
     } catch (e) {
       setError(e.message);
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const payWithCrypto = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await post('/billing/crypto/invoice');
+      if (res.invoiceUrl) {
+        window.location.href = res.invoiceUrl;
+      } else {
+        throw new Error('Crypto invoice URL was not returned.');
+      }
+    } catch (e) {
+      setError(e.message);
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const devSimulate = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await post('/billing/dev-simulate');
+      applySession(res);
+      setJustUpgraded(true);
+      toast.success('Simulation: Pro successfully unlocked!');
+      loadPayments();
+    } catch (e) {
+      setError(e.message);
+    } finally {
       busyRef.current = false;
       setBusy(false);
     }
@@ -153,7 +164,7 @@ export default function Billing() {
             {isPro && <Crown size={22} style={{ color: '#e5a100' }} />}
           </div>
           <p className="muted small">
-            {isPro ? `Pro unlocked on ${formatDate(user.planActivatedAt)}. One-time payment, no renewals.` : `You are on the Free plan. Upgrade once for ${formatInr(price * 100)} and keep Pro for good.`}
+            {isPro ? `Pro unlocked on ${formatDate(user.planActivatedAt)}. Yearly plan ($30/year).` : `You are on the Free plan. Upgrade for ${formatUsd(price * 100)}/year and unlock Pro.`}
           </p>
           {isPro && <Link to="/dashboard" className="btn btn-secondary">Go to dashboard</Link>}
         </div>
@@ -162,21 +173,44 @@ export default function Billing() {
           <div className="card card-pad upgrade-card stack stack-md">
             <span className="pill-pro" style={{ alignSelf: 'flex-start' }}><Crown size={10} /> Pro</span>
             <div>
-              <PriceTag amountInr={price} compareInr={config?.plans?.pro?.comparePriceInr} note={config?.plans?.pro?.priceNote ?? 'one-time payment'} />
-              <p className="muted small mt-1">Pay with UPI, card or net banking through Razorpay.</p>
+              <PriceTag amountInr={price} compareInr={config?.plans?.pro?.comparePriceInr} note={config?.plans?.pro?.priceNote ?? '/ year'} />
+              <p className="muted small mt-1">Choose Credit/Debit Card or Cryptocurrency:</p>
             </div>
             <ul className="plan-features compact">
               {(config?.plans?.pro?.features || []).slice(0, 6).map((f) => <li key={f}><Check size={16} /> <span>{f}</span></li>)}
             </ul>
             {error && <Alert kind="danger">{error}</Alert>}
-            {config && !paymentsOn && (
-              <Alert kind="warning">Online payments are not enabled on this server yet, so checkout is unavailable. Please contact support.</Alert>
-            )}
             {needsVerify && <Alert kind="warning">Confirm your email address before upgrading. Use the banner at the top of the page to resend the link.</Alert>}
-            <button type="button" className="btn btn-primary btn-lg btn-block" onClick={pay} disabled={busy || !paymentsOn || needsVerify}>
-              {busy ? <span className="spinner" /> : <Lock size={17} />} {busy ? 'Opening secure checkout...' : `Pay ${formatInr(price * 100)} and unlock Pro`}
-            </button>
-            <p className="help center"><ShieldCheck size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> Pro is unlocked only after your payment is verified on our server.</p>
+            
+            <div className="stack stack-sm">
+              <button
+                type="button"
+                className="btn btn-primary btn-lg btn-block"
+                onClick={payWithStripe}
+                disabled={busy || (!stripeOn && !isDev) || needsVerify}
+              >
+                {busy ? <span className="spinner" /> : <CreditCard size={18} />} Pay ${price} with Card / Apple Pay (Stripe)
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-lg btn-block"
+                onClick={payWithCrypto}
+                disabled={busy || (!cryptoOn && !isDev) || needsVerify}
+              >
+                {busy ? <span className="spinner" /> : <Coins size={18} />} Pay ${price} with Crypto (USDT, BTC, ETH)
+              </button>
+
+              {isDev && !stripeOn && !cryptoOn && (
+                <div style={{ background: 'var(--surface-2)', padding: '12px', borderRadius: '10px', textAlign: 'center' }}>
+                  <p className="small muted mb-1">Gateway keys not set in <code>.env</code> yet. You can simulate the upgrade below:</p>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={devSimulate} disabled={busy}>
+                    <Sparkles size={14} /> Simulate Pro Upgrade (Dev Mode)
+                  </button>
+                </div>
+              )}
+            </div>
+            <p className="help center"><ShieldCheck size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> Pro is unlocked immediately after payment is verified.</p>
           </div>
         )}
         {isPro && (
@@ -199,7 +233,7 @@ export default function Billing() {
                 {payments.map((p) => (
                   <tr key={p.id}>
                     <td data-label="Date" className="nowrap">{formatDateTime(p.paidAt || p.createdAt)}</td>
-                    <td data-label="Description">Pro plan (one-time)</td>
+                    <td data-label="Description">Pro plan (yearly)</td>
                     <td data-label="Order"><code className="small">{p.orderId}</code></td>
                     <td data-label="Payment id"><code className="small">{p.paymentId || '-'}</code></td>
                     <td data-label="Amount" className="num">{formatInr(p.amount)}</td>

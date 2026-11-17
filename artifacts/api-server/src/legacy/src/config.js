@@ -4,6 +4,18 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
+let runtimeSettingsFn = null;
+export function registerRuntimeSettings(fn) {
+  runtimeSettingsFn = fn;
+}
+export function getRuntimeSettings() {
+  try {
+    return runtimeSettingsFn ? runtimeSettingsFn() : {};
+  } catch {
+    return {};
+  }
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER_DIR = path.resolve(here, '..');
 export const ROOT_DIR = SERVER_DIR;
@@ -89,7 +101,19 @@ export const config = {
   dbPath: path.join(dataDir, 'app.db'),
   tmpDir: path.join(dataDir, 'tmp'),
   outputDir: path.join(dataDir, 'outputs'),
-  clientDist: path.resolve(ROOT_DIR, env.CLIENT_DIST || 'client/dist'),
+  clientDist: (() => {
+    if (env.CLIENT_DIST) return path.resolve(ROOT_DIR, env.CLIENT_DIST);
+    const candidates = [
+      path.resolve(ROOT_DIR, '../../../pdf-genius/dist/public'),
+      path.resolve(ROOT_DIR, '../../pdf-genius/dist/public'),
+      path.resolve(ROOT_DIR, '../pdf-genius/dist/public'),
+      path.resolve(ROOT_DIR, 'client/dist'),
+    ];
+    for (const cand of candidates) {
+      if (fs.existsSync(path.join(cand, 'index.html'))) return cand;
+    }
+    return path.resolve(ROOT_DIR, 'client/dist');
+  })(),
 
   jwtSecret,
   jwtExpiresDays: int('JWT_EXPIRES_DAYS', 7),
@@ -117,8 +141,8 @@ export const config = {
   },
 
   gemini: {
-    apiKey: env.GEMINI_API_KEY || '',
-    model: env.GEMINI_MODEL || 'gemini-3.8-flash',
+    get apiKey() { return getRuntimeSettings().geminiApiKey || env.GEMINI_API_KEY || ''; },
+    model: env.GEMINI_MODEL || 'gemini-2.5-flash',
     apiBase: (env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, ''),
     timeoutMs: int('GEMINI_TIMEOUT_MS', 90000),
   },
@@ -128,6 +152,23 @@ export const config = {
     keySecret: env.RAZORPAY_KEY_SECRET || '',
     webhookSecret: env.RAZORPAY_WEBHOOK_SECRET || '',
     apiBase: (env.RAZORPAY_API_BASE || 'https://api.razorpay.com/v1').replace(/\/+$/, ''),
+  },
+
+  stripe: {
+    get secretKey() { return getRuntimeSettings().stripeSecretKey || env.STRIPE_SECRET_KEY || ''; },
+    get publishableKey() { return getRuntimeSettings().stripePublishableKey || env.STRIPE_PUBLISHABLE_KEY || ''; },
+    get webhookSecret() { return getRuntimeSettings().stripeWebhookSecret || env.STRIPE_WEBHOOK_SECRET || ''; },
+    apiBase: (env.STRIPE_API_BASE || 'https://api.stripe.com/v1').replace(/\/+$/, ''),
+  },
+
+  crypto: {
+    get apiKey() { return getRuntimeSettings().nowpaymentsApiKey || env.NOWPAYMENTS_API_KEY || ''; },
+    get ipnSecret() { return getRuntimeSettings().nowpaymentsIpnSecret || env.NOWPAYMENTS_IPN_SECRET || ''; },
+    get sandbox() {
+      const s = getRuntimeSettings();
+      if (typeof s.nowpaymentsSandbox === 'boolean') return s.nowpaymentsSandbox;
+      return bool('NOWPAYMENTS_SANDBOX', false);
+    },
   },
 
   pdfWorkers: int('PDF_WORKERS', 0),
@@ -147,6 +188,8 @@ export const config = {
   },
 };
 
-export const paymentsConfigured = () => Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+export const stripeConfigured = () => Boolean(config.stripe.secretKey);
+export const cryptoConfigured = () => Boolean(config.crypto.apiKey);
+export const paymentsConfigured = () => Boolean(stripeConfigured() || cryptoConfigured() || (config.razorpay.keyId && config.razorpay.keySecret));
 export const aiConfigured = () => Boolean(config.gemini.apiKey);
 export const emailEnabled = () => config.mail.transport !== 'none';

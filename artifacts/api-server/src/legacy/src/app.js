@@ -14,7 +14,7 @@ import { documentsRouter } from './routes/documents.js';
 import { aiRouter } from './routes/ai.js';
 import { historyRouter } from './routes/history.js';
 import { filesRouter } from './routes/files.js';
-import { billingRouter, razorpayWebhook } from './routes/billing.js';
+import { billingRouter, cryptoWebhook, razorpayWebhook, stripeWebhook } from './routes/billing.js';
 import { adminRouter } from './routes/admin.js';
 import { domainsRouter } from './routes/domains.js';
 import { rotationsRouter } from './routes/rotations.js';
@@ -29,6 +29,8 @@ export function createApp() {
 
   // The webhook signature covers the raw bytes, so it is registered before the JSON parser.
   app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: '1mb' }), razorpayWebhook);
+  app.post('/api/billing/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhook);
+  app.post('/api/billing/crypto/webhook', express.raw({ type: 'application/json', limit: '1mb' }), cryptoWebhook);
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());

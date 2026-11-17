@@ -1,5 +1,18 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, Save, Trash2 } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  CircleAlert,
+  Coins,
+  Copy,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Key,
+  Save,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { get, post, put } from '../../lib/api.js';
 import { useConfig, useToast } from '../../context/AppContext.jsx';
 import { Alert, Field, PageHead, PageLoader } from '../../components/ui.jsx';
@@ -20,9 +33,106 @@ const NUMBERS = [
 function Toggle({ id, checked, onChange, label, help }) {
   return (
     <label className="checkbox" htmlFor={id}>
-      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input id={id} type="checkbox" checked={Boolean(checked)} onChange={(e) => onChange(e.target.checked)} />
       <span><strong>{label}</strong><br /><span className="help">{help}</span></span>
     </label>
+  );
+}
+
+function SecretField({ id, label, value = '', configured = false, onChange, onClear, placeholder, help, icon }) {
+  const [visible, setVisible] = useState(false);
+  const isPendingClear = value === '__CLEAR__';
+  const displayVal = isPendingClear ? '' : value === '••••••••' ? '' : value;
+
+  return (
+    <div className="field">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <label htmlFor={id} className="label" style={{ marginBottom: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+          {icon}
+          <span>{label}</span>
+        </label>
+        {configured && !isPendingClear && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="badge badge-success" style={{ padding: '2px 8px', fontSize: '0.75rem' }}>
+              <CheckCircle2 size={12} /> Configured
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '1px 6px', fontSize: '0.75rem', height: 'auto', color: 'var(--danger, #dc2626)' }}
+              onClick={onClear}
+              title="Clear this key"
+            >
+              Clear
+            </button>
+          </span>
+        )}
+        {isPendingClear && (
+          <span className="badge badge-warning" style={{ padding: '2px 8px', fontSize: '0.75rem' }}>
+            Will clear on save
+          </span>
+        )}
+      </div>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        <input
+          id={id}
+          className="input"
+          type={visible ? 'text' : 'password'}
+          value={displayVal}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={
+            isPendingClear
+              ? 'Key will be cleared when you click Save settings'
+              : configured
+              ? '•••••••••••••••• (Saved — leave empty to keep unchanged)'
+              : placeholder
+          }
+          style={{ paddingRight: 40 }}
+          autoComplete="new-password"
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => setVisible(!visible)}
+          style={{
+            position: 'absolute',
+            right: 10,
+            background: 'none',
+            border: 'none',
+            cursor: 'pointer',
+            padding: 4,
+            color: 'var(--muted, #6b7280)',
+            display: 'flex',
+            alignItems: 'center',
+          }}
+          title={visible ? 'Hide secret' : 'Show secret'}
+        >
+          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+      </div>
+      {help && <p className="help">{help}</p>}
+    </div>
+  );
+}
+
+function CopyUrlBox({ label, url, description }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div style={{ background: 'var(--bg-muted, rgba(0,0,0,0.02))', border: '1px solid var(--border, rgba(0,0,0,0.08))', borderRadius: 8, padding: '10px 14px', marginTop: 10 }}>
+      <div style={{ fontSize: '0.825rem', fontWeight: 600, marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span>{label}</span>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={copy} style={{ padding: '2px 8px', height: 'auto', display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.75rem' }}>
+          {copied ? <><Check size={12} style={{ color: '#16a34a' }} /> Copied!</> : <><Copy size={12} /> Copy URL</>}
+        </button>
+      </div>
+      <code style={{ fontSize: '0.8rem', wordBreak: 'break-all', display: 'block', color: 'var(--primary, #6366f1)', background: 'transparent' }}>{url}</code>
+      {description && <p className="muted small" style={{ marginTop: 6, marginBottom: 0 }}>{description}</p>}
+    </div>
   );
 }
 
@@ -64,25 +174,35 @@ export default function AdminSettings() {
   const [saved, setSaved] = useState(null);
   const [form, setForm] = useState(null);
   const [system, setSystem] = useState(null);
+  const [secretsConfigured, setSecretsConfigured] = useState({});
   const [auto, setAuto] = useState({ free: [], pro: [] });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [cleaning, setCleaning] = useState(false);
 
   useEffect(() => {
-    get('/admin/settings').then((r) => { setSaved(r.settings); setForm(r.settings); setSystem(r.system); setAuto(r.automaticFeatures); }).catch(setError);
+    get('/admin/settings').then((r) => {
+      setSaved(r.settings);
+      setForm(r.settings);
+      setSystem(r.system);
+      setSecretsConfigured(r.secretsConfigured || {});
+      setAuto(r.automaticFeatures);
+    }).catch(setError);
   }, []);
 
   if (error) return <div className="page"><Alert kind="danger">{error.message}</Alert></div>;
-  if (!form) return <PageLoader />;
+  if (!form || !system) return <PageLoader />;
 
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const setNum = (k) => (e) => setForm({ ...form, [k]: e.target.value === '' ? '' : Number(e.target.value) });
   const setText = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const clearSecret = (k) => setForm({ ...form, [k]: '__CLEAR__' });
+
   const lines = (list, fallback) => {
     const kept = list.map((l) => l.trim()).filter(Boolean);
     return kept.length ? kept : fallback;
   };
+
   // What visitors will see once this form is saved.
   const previewPlans = {
     free: { tagline: form.freeTagline, priceNote: form.freePriceNote, features: lines(form.freeFeatures, auto.free) },
@@ -96,6 +216,10 @@ export default function AdminSettings() {
     },
   };
 
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const stripeWebhookUrl = `${origin}/api/billing/stripe/webhook`;
+  const cryptoIpnUrl = `${origin}/api/billing/crypto/webhook`;
+
   const save = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -103,9 +227,11 @@ export default function AdminSettings() {
       const res = await put('/admin/settings', form);
       setSaved(res.settings);
       setForm(res.settings);
+      setSystem(res.system);
+      setSecretsConfigured(res.secretsConfigured || {});
       setAuto(res.automaticFeatures);
       reload();
-      toast.success('Settings saved.');
+      toast.success('Settings and gateway configuration saved successfully.');
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -127,8 +253,186 @@ export default function AdminSettings() {
 
   return (
     <div className="page">
-      <PageHead title="Platform settings" subtitle="Plans, limits and platform behaviour. Changes take effect immediately." />
-      <form className="stack stack-lg" style={{ maxWidth: 820 }} onSubmit={save}>
+      <PageHead
+        title="Platform settings"
+        subtitle="Plans, limits, payment gateways, and platform behaviour. Changes take effect immediately."
+      />
+
+      <form className="stack stack-lg" style={{ maxWidth: 860 }} onSubmit={save}>
+        {/* Payment Gateways Card */}
+        <div className="card card-pad stack stack-lg">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <CreditCard size={20} className="primary" />
+                Payment Gateways (Stripe & Crypto)
+              </h3>
+              <div className="row row-wrap" style={{ gap: 8 }}>
+                {system.stripeConfigured ? (
+                  <span className="badge badge-success"><CheckCircle2 size={13} /> Stripe active</span>
+                ) : (
+                  <span className="badge badge-danger"><CircleAlert size={13} /> Stripe missing</span>
+                )}
+                {system.cryptoConfigured ? (
+                  <span className="badge badge-success"><CheckCircle2 size={13} /> Crypto active</span>
+                ) : (
+                  <span className="badge badge-danger"><CircleAlert size={13} /> Crypto missing</span>
+                )}
+              </div>
+            </div>
+            <p className="muted small" style={{ marginTop: 6 }}>
+              Enter your Stripe and NOWPayments credentials below. Once entered and saved, users can purchase the Pro plan ($30/year) using credit cards, Apple Pay, Google Pay, or cryptocurrencies.
+            </p>
+          </div>
+
+          {/* Stripe Section */}
+          <div className="stack stack-md" style={{ borderTop: '1px solid var(--border, rgba(0,0,0,0.08))', paddingTop: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <CreditCard size={18} style={{ color: '#6366f1' }} />
+              <h4 style={{ margin: 0 }}>Stripe (Credit Cards, Apple Pay, Google Pay)</h4>
+            </div>
+
+            <div className="grid grid-2">
+              <SecretField
+                id="s-stripeSecretKey"
+                label="Stripe Secret Key"
+                value={form.stripeSecretKey}
+                configured={Boolean(secretsConfigured.stripeSecretKey)}
+                onChange={(val) => setForm({ ...form, stripeSecretKey: val })}
+                onClear={() => clearSecret('stripeSecretKey')}
+                placeholder="sk_live_... or sk_test_..."
+                help="From Stripe Dashboard -> Developers -> API keys. Required for card checkout sessions."
+                icon={<Key size={14} />}
+              />
+
+              <Field
+                label="Stripe Publishable Key"
+                htmlFor="s-stripePublishableKey"
+                help="From Stripe Dashboard -> Developers -> API keys (e.g. pk_live_... or pk_test_...)."
+              >
+                <input
+                  id="s-stripePublishableKey"
+                  className="input"
+                  value={form.stripePublishableKey || ''}
+                  onChange={setText('stripePublishableKey')}
+                  placeholder="pk_live_... or pk_test_..."
+                />
+              </Field>
+            </div>
+
+            <SecretField
+              id="s-stripeWebhookSecret"
+              label="Stripe Webhook Signing Secret"
+              value={form.stripeWebhookSecret}
+              configured={Boolean(secretsConfigured.stripeWebhookSecret)}
+              onChange={(val) => setForm({ ...form, stripeWebhookSecret: val })}
+              onClear={() => clearSecret('stripeWebhookSecret')}
+              placeholder="whsec_..."
+              help="From Stripe Dashboard -> Developers -> Webhooks. Used to securely verify instant subscription activations."
+              icon={<Key size={14} />}
+            />
+
+            <CopyUrlBox
+              label="Stripe Webhook Endpoint URL"
+              url={stripeWebhookUrl}
+              description="In your Stripe Dashboard, go to Developers -> Webhooks -> Add destination/endpoint. Paste this URL and select the event: checkout.session.completed."
+            />
+          </div>
+
+          {/* Crypto / NOWPayments Section */}
+          <div className="stack stack-md" style={{ borderTop: '1px solid var(--border, rgba(0,0,0,0.08))', paddingTop: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Coins size={18} style={{ color: '#f59e0b' }} />
+              <h4 style={{ margin: 0 }}>NOWPayments (Crypto: USDT, BTC, ETH)</h4>
+            </div>
+
+            <div className="grid grid-2">
+              <SecretField
+                id="s-nowpaymentsApiKey"
+                label="NOWPayments API Key"
+                value={form.nowpaymentsApiKey}
+                configured={Boolean(secretsConfigured.nowpaymentsApiKey)}
+                onChange={(val) => setForm({ ...form, nowpaymentsApiKey: val })}
+                onClear={() => clearSecret('nowpaymentsApiKey')}
+                placeholder="e.g. ABC1234-XYZ5678-..."
+                help="From NOWPayments Dashboard -> Settings -> API Keys (or click Integrations on your dashboard)."
+                icon={<Key size={14} />}
+              />
+
+              <SecretField
+                id="s-nowpaymentsIpnSecret"
+                label="NOWPayments IPN Secret Key"
+                value={form.nowpaymentsIpnSecret}
+                configured={Boolean(secretsConfigured.nowpaymentsIpnSecret)}
+                onChange={(val) => setForm({ ...form, nowpaymentsIpnSecret: val })}
+                onClear={() => clearSecret('nowpaymentsIpnSecret')}
+                placeholder="e.g. your_ipn_secret_key"
+                help="From NOWPayments Dashboard -> Settings -> Payment settings -> Instant Payment Notifications (IPN)."
+                icon={<Key size={14} />}
+              />
+            </div>
+
+            <Toggle
+              id="s-nowpaymentsSandbox"
+              checked={Boolean(form.nowpaymentsSandbox)}
+              onChange={(v) => setForm({ ...form, nowpaymentsSandbox: v })}
+              label="Enable NOWPayments Sandbox mode"
+              help="Check this only if you are testing with a NOWPayments sandbox account (api-sandbox.nowpayments.io). Leave unchecked for real crypto payments."
+            />
+
+            <CopyUrlBox
+              label="NOWPayments IPN Callback URL"
+              url={cryptoIpnUrl}
+              description="In your NOWPayments Dashboard -> Settings -> Payment settings, paste this into the 'IPN Callback URL' field so transactions are verified and activated automatically."
+            />
+          </div>
+        </div>
+
+        {/* AI Model Card */}
+        <div className="card card-pad stack stack-md">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Sparkles size={20} className="primary" />
+              AI Assistant (Google Gemini)
+            </h3>
+            {system.aiConfigured ? (
+              <span className="badge badge-success"><CheckCircle2 size={13} /> Gemini active</span>
+            ) : (
+              <span className="badge badge-danger"><CircleAlert size={13} /> Gemini key missing</span>
+            )}
+          </div>
+          <p className="muted small">
+            Powers the AI Summarizer, Key Points extractor, and Chat with PDF features.
+          </p>
+
+          <SecretField
+            id="s-geminiApiKey"
+            label="Google Gemini API Key"
+            value={form.geminiApiKey}
+            configured={Boolean(secretsConfigured.geminiApiKey)}
+            onChange={(val) => setForm({ ...form, geminiApiKey: val })}
+            onClear={() => clearSecret('geminiApiKey')}
+            placeholder="AIzaSy..."
+            help="Get your free or pay-as-you-go key from Google AI Studio (aistudio.google.com). Once saved, all AI features activate immediately."
+            icon={<Key size={14} />}
+          />
+
+          <Field
+            label="Gemini model override"
+            htmlFor="s-model"
+            help="Leave empty to use the server default (gemini-2.5-flash). Can be set to gemini-2.5-pro or gemini-1.5-flash."
+          >
+            <input
+              id="s-model"
+              className="input"
+              value={form.geminiModel || ''}
+              onChange={(e) => setForm({ ...form, geminiModel: e.target.value })}
+              placeholder="gemini-2.5-flash"
+            />
+          </Field>
+        </div>
+
+        {/* Plans and Limits Card */}
         <div className="card card-pad stack stack-md">
           <h3>Plans and limits</h3>
           <div className="grid grid-2">
@@ -140,16 +444,17 @@ export default function AdminSettings() {
           </div>
         </div>
 
+        {/* Pricing Page Card */}
         <div className="card card-pad stack stack-lg">
           <div>
             <h3>Pricing page</h3>
             <p className="muted small">The price and wording on the plan cards, shown on the home page, the pricing page and in billing.</p>
           </div>
           <div className="grid grid-2">
-            <Field label="Pro price (INR)" htmlFor="s-proPriceInr" help="One-time payment in rupees. Applies to new orders only.">
+            <Field label="Pro price (USD)" htmlFor="s-proPriceInr" help="Annual payment in USD ($30/year). Applies to new orders only.">
               <input id="s-proPriceInr" className="input" type="number" min={1} value={form.proPriceInr} onChange={setNum('proPriceInr')} />
             </Field>
-            <Field label="Was price (INR)" htmlFor="s-proComparePriceInr" help="Shown crossed out before the price, for a sale. 0 hides it.">
+            <Field label="Was price (USD)" htmlFor="s-proComparePriceInr" help="Shown crossed out before the price, for a sale. 0 hides it.">
               <input id="s-proComparePriceInr" className="input" type="number" min={0} value={form.proComparePriceInr} onChange={setNum('proComparePriceInr')} />
             </Field>
           </div>
@@ -173,7 +478,7 @@ export default function AdminSettings() {
               <Field label="Description" htmlFor="s-proTagline" help="The line under the plan name. Leave empty to hide it.">
                 <input id="s-proTagline" className="input" maxLength={120} value={form.proTagline} onChange={setText('proTagline')} />
               </Field>
-              <Field label="Text after the price" htmlFor="s-proPriceNote" help="For example: one-time payment">
+              <Field label="Text after the price" htmlFor="s-proPriceNote" help="For example: / year">
                 <input id="s-proPriceNote" className="input" maxLength={40} value={form.proPriceNote} onChange={setText('proPriceNote')} />
               </Field>
               <Field label="Corner badge" htmlFor="s-proRibbon" help="For example: Best value or Launch offer. Leave empty to hide it.">
@@ -190,6 +495,7 @@ export default function AdminSettings() {
           </div>
         </div>
 
+        {/* Platform Settings Card */}
         <div className="card card-pad stack stack-md">
           <h3>Platform</h3>
           <Toggle id="s-reg" checked={form.registrationOpen} onChange={(v) => setForm({ ...form, registrationOpen: v })} label="Allow new registrations" help="Turn off to stop new accounts being created." />
@@ -202,27 +508,25 @@ export default function AdminSettings() {
           </Field>
         </div>
 
-        <div className="card card-pad stack stack-md">
-          <h3>AI model</h3>
-          <Field label="Gemini model override" htmlFor="s-model" help="Leave empty to use the server default from GEMINI_MODEL. The API key itself is never editable or visible here.">
-            <input id="s-model" className="input" value={form.geminiModel} onChange={(e) => setForm({ ...form, geminiModel: e.target.value })} placeholder="Server default" />
-          </Field>
-          <div className="row row-wrap">
-            {system.aiConfigured ? <span className="badge badge-success"><CheckCircle2 /> Gemini API key is set</span> : <span className="badge badge-danger"><CircleAlert /> Gemini API key is missing</span>}
-            {system.paymentsConfigured ? <span className="badge badge-success"><CheckCircle2 /> Razorpay keys are set</span> : <span className="badge badge-danger"><CircleAlert /> Razorpay keys are missing</span>}
-          </div>
-        </div>
-
-        <div className="row">
-          <button className="btn btn-primary" disabled={!dirty || busy}>{busy ? <span className="spinner" /> : <Save size={16} />} Save settings</button>
+        {/* Submit Actions */}
+        <div className="row" style={{ alignItems: 'center', gap: 12 }}>
+          <button className="btn btn-primary" disabled={!dirty || busy} style={{ minWidth: 150 }}>
+            {busy ? <span className="spinner" /> : <Save size={16} />} Save settings
+          </button>
           {dirty && <button type="button" className="btn btn-ghost" onClick={() => setForm(saved)}>Discard changes</button>}
+          {dirty && <span className="muted small">You have unsaved changes</span>}
         </div>
       </form>
 
-      <div className="card card-pad stack stack-md mt-3" style={{ maxWidth: 820 }}>
+      {/* Maintenance Tasks */}
+      <div className="card card-pad stack stack-md mt-3" style={{ maxWidth: 860 }}>
         <h3>Maintenance tasks</h3>
         <p className="muted small">Expired files and stale temporary uploads are cleaned automatically every hour. You can also run it now.</p>
-        <div><button type="button" className="btn btn-secondary" onClick={cleanup} disabled={cleaning}>{cleaning ? <span className="spinner" /> : <Trash2 size={16} />} Run cleanup now</button></div>
+        <div>
+          <button type="button" className="btn btn-secondary" onClick={cleanup} disabled={cleaning}>
+            {cleaning ? <span className="spinner" /> : <Trash2 size={16} />} Run cleanup now
+          </button>
+        </div>
       </div>
     </div>
   );
