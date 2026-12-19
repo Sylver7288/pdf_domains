@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, X } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Info, X } from 'lucide-react';
 import { get } from '../lib/api.js';
 
 // Public platform configuration: plans, price, feature flags, announcement banner.
@@ -45,7 +45,14 @@ export function ToastProvider({ children }) {
     [dismiss],
   );
 
-  const api = useMemo(() => ({ success: (m) => push('success', m), error: (m) => push('error', m) }), [push]);
+  const api = useMemo(
+    () => ({
+      success: (m) => push('success', m),
+      error: (m) => push('error', m),
+      info: (m) => push('info', m),
+    }),
+    [push],
+  );
 
   return (
     <ToastContext.Provider value={api}>
@@ -53,7 +60,7 @@ export function ToastProvider({ children }) {
       <div className="toasts" role="status" aria-live="polite">
         {items.map((t) => (
           <div key={t.id} className={'toast ' + t.kind}>
-            {t.kind === 'error' ? <CircleAlert /> : <CheckCircle2 />}
+            {t.kind === 'error' ? <CircleAlert /> : t.kind === 'info' ? <Info /> : <CheckCircle2 />}
             <span>{t.message}</span>
             <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
               <X size={16} />

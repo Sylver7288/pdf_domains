@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
@@ -5,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { config } from '../../config.js';
 import { ApiError } from '../../lib/errors.js';
 
-const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'worker.js');
+const hereDir = path.dirname(fileURLToPath(import.meta.url));
+const workerFile = fs.existsSync(path.join(hereDir, 'worker.js'))
+  ? path.join(hereDir, 'worker.js')
+  : path.join(hereDir, 'worker.mjs');
 const IDLE_MS = 5 * 60 * 1000;
 
 // A small pool of long-lived child processes. Jobs queue when every process is busy. A job that runs

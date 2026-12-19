@@ -3,7 +3,7 @@ import { RotateCcw, Search, ShieldAlert, Trash2, UserCheck, UserX, Users } from 
 import { del, get, patch, post } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/AppContext.jsx';
-import { activityLabel, formatBytes, formatDate, formatDateTime, formatInr, timeAgo } from '../../lib/format.js';
+import { activityLabel, formatBytes, formatDate, formatDateTime, formatMoney, timeAgo } from '../../lib/format.js';
 import { toolLabel } from '../../lib/tools.js';
 import { Alert, ConfirmDialog, Empty, Meter, Modal, PageHead, PageLoader, Pagination, PlanBadge, StatusBadge } from '../../components/ui.jsx';
 import { useTitle } from '../../components/layouts.jsx';
@@ -120,7 +120,7 @@ function UserDetail({ id, onClose, onChanged }) {
               {data.payments.length === 0 ? <p className="muted small">No payments.</p> : (
                 <ul className="activity">
                   {data.payments.map((p) => (
-                    <li key={p.id}><span className="dot" /><div><strong>{formatInr(p.amount)} | {p.status === 'created' ? 'not completed' : p.status}</strong><span>{formatDateTime(p.paidAt || p.createdAt)}{p.verifiedVia ? ` | via ${p.verifiedVia}` : ''}</span></div></li>
+                    <li key={p.id}><span className="dot" /><div><strong>{formatMoney(p.amount, p.currency)} | {p.status === 'created' ? 'not completed' : p.status}</strong><span>{formatDateTime(p.paidAt || p.createdAt)}{p.verifiedVia ? ` | via ${p.verifiedVia}` : ''}</span></div></li>
                   ))}
                 </ul>
               )}
@@ -139,7 +139,7 @@ function UserDetail({ id, onClose, onChanged }) {
 
       <ConfirmDialog open={confirm === 'delete'} title="Delete this user?" confirmLabel="Delete user" danger busy={busy}
         onConfirm={() => act(async () => { await del('/admin/users/' + id); onClose(); }, 'User deleted.')} onCancel={() => setConfirm(null)}>
-        <strong>{u?.email}</strong> and all of their files, documents, history and payment records will be permanently removed.
+        <strong>{u?.email}</strong> and all of their files, documents, domains and history will be permanently removed. Completed payment records are anonymised for accounting.
       </ConfirmDialog>
       <ConfirmDialog open={confirm === 'suspend'} title="Suspend this account?" confirmLabel="Suspend" danger busy={busy}
         onConfirm={() => update({ status: 'suspended' }, 'Account suspended.')} onCancel={() => setConfirm(null)}>

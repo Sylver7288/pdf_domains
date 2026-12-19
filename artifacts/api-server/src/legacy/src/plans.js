@@ -96,8 +96,9 @@ export function automaticFeatures() {
 export function planCatalog() {
   const s = getSettings();
   const auto = automaticFeatures();
-  const proPrice = s.proPriceUsd ?? s.proPriceInr ?? 30;
-  const proComparePrice = s.proComparePriceUsd ?? s.proComparePriceInr ?? null;
+  const proPrice = s.proPriceUsd || s.proPriceInr || 30;
+  const rawCompare = s.proComparePriceUsd || s.proComparePriceInr || 0;
+  const proComparePrice = rawCompare > proPrice ? rawCompare : null;
   return {
     free: {
       id: 'free',

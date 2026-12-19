@@ -1,45 +1,28 @@
-# [Project name]
+# PDF Genius AI
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Full-stack PDF processing, Gemini AI document assistant, RDAP domain-expiry monitor, and Pro-only domain failover & Telegram page-status automation platform.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- `pnpm --filter @workspace/api-server run dev` — run the Express API server (default port 5000)
+- `pnpm --filter @workspace/pdf-genius run dev` — run the Vite React frontend dev server (proxies `/api` to `http://localhost:5000`)
+- `pnpm --filter @workspace/api-server test` — run the automated backend test suite
+- `pnpm run typecheck` — typecheck shared libraries and workspace packages
+- `pnpm run build` — typecheck and build all packages
+- `pnpm --filter @workspace/api-spec run codegen` — regenerate Orval React Query hooks and Zod schemas from the OpenAPI spec
+- `node scripts/create-admin.js <email> <password>` — create or promote an administrator account
 
 ## Stack
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- **Monorepo:** pnpm workspaces, Node.js 24, TypeScript 5.9
+- **Backend (`@workspace/api-server`):** Express 5, `better-sqlite3` (WAL mode), JWT `httpOnly` sessions + CSRF custom header guard, forked child-process PDF worker pool (`pdf-lib`, `pdfjs-dist`, `sharp`, `@napi-rs/canvas`, `@pdfsmaller/pdf-encrypt`)
+- **Frontend (`@workspace/pdf-genius`):** React 19, Vite 7, React Router 7, TanStack Query 5
+- **Integrations:** Google Gemini REST API, Stripe Checkout + webhooks, NOWPayments Crypto IPN, RDAP domain lookups, Telegram Bot API
+- **API Contracts (`@workspace/api-spec`, `@workspace/api-zod`, `@workspace/api-client-react`):** OpenAPI 3.1 + Orval codegen
 
-## Where things live
+## Where Things Live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
-
-## Architecture decisions
-
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
-
-## Product
-
-_Describe the high-level user-facing capabilities of this app once they exist._
-
-## User preferences
-
-_Populate as you build — explicit user instructions worth remembering across sessions._
-
-## Gotchas
-
-_Populate as you build — sharp edges, "always run X before Y" rules._
-
-## Pointers
-
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- `artifacts/api-server/src/legacy/src/` — active Express backend, SQLite schema (`db.js`), runtime settings (`settings.js`), routes, and services
+- `artifacts/api-server/tests/` — isolated Node test runner suites (temp SQLite + mocked DNS/HTTP/Telegram)
+- `artifacts/pdf-genius/src/` — React application pages (`public/`, `app/`, `admin/`), contexts, and components
+- `lib/api-spec/openapi.yaml` — OpenAPI 3.1 contract for domain failover, entry-domain verification, and Telegram report endpoints

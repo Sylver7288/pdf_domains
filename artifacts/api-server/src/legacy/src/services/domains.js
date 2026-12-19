@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { config, emailEnabled } from '../config.js';
 import { limitsFor } from '../plans.js';
@@ -5,6 +6,39 @@ import { DAY } from '../lib/util.js';
 import { LookupError, lookupDomain } from './rdap.js';
 import { domainAlertEmail, domainTestEmail, sendMail } from './mailer.js';
 import { escapeTelegram, sendTelegram } from './telegram.js';
+
+const ALERT_TOKEN_PREFIX = 'enc:v1:';
+const alertTokenKey = () =>
+  crypto.createHash('sha256').update('domain-alerts:v1\0' + config.jwtSecret).digest();
+
+function encryptAlertToken(token) {
+  const text = String(token || '').trim();
+  if (!text) return null;
+  if (text.startsWith(ALERT_TOKEN_PREFIX)) return text;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', alertTokenKey(), iv);
+  return ALERT_TOKEN_PREFIX + Buffer.concat([iv, cipher.update(text, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64');
+}
+
+function decryptAlertToken(stored) {
+  if (!stored) return '';
+  const text = String(stored);
+  if (!text.startsWith(ALERT_TOKEN_PREFIX)) return text;
+  try {
+    const bytes = Buffer.from(text.slice(ALERT_TOKEN_PREFIX.length), 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', alertTokenKey(), bytes.subarray(0, 12));
+    decipher.setAuthTag(bytes.subarray(-16));
+    return Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function isOutgoingTelegramTokenUsed(candidateToken) {
+  if (!candidateToken) return false;
+  const rows = db.prepare('SELECT telegram_token FROM domain_alert_settings WHERE telegram_token IS NOT NULL').all();
+  return rows.some((row) => decryptAlertToken(row.telegram_token) === candidateToken);
+}
 
 // The domain monitor: keeps each user's domain list in step with the registries, notices renewals,
 // and sends one reminder per reminder day ("threshold") through email and/or the user's Telegram bot.
@@ -112,7 +146,7 @@ export function getAlertSettings(userId) {
   return {
     emailEnabled: row ? Boolean(row.email_enabled) : true,
     telegramEnabled: Boolean(row?.telegram_enabled),
-    telegramToken: row?.telegram_token || '',
+    telegramToken: decryptAlertToken(row?.telegram_token),
     telegramChatId: row?.telegram_chat_id || '',
     thresholds: Array.isArray(thresholds) && thresholds.length ? thresholds : DEFAULT_THRESHOLDS,
     lastDeliveryError: row?.last_delivery_error || null,
@@ -150,7 +184,7 @@ export function saveAlertSettings(userId, patch) {
     userId,
     email: next.emailEnabled ? 1 : 0,
     telegram: next.telegramEnabled ? 1 : 0,
-    token: next.telegramToken || null,
+    token: encryptAlertToken(next.telegramToken),
     chat: next.telegramChatId || null,
     thresholds: JSON.stringify(next.thresholds),
     lastError: patch.telegramToken !== undefined || patch.telegramChatId !== undefined || patch.telegramEnabled !== undefined || patch.emailEnabled !== undefined ? null : current.lastDeliveryError,

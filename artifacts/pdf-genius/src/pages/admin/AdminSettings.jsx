@@ -39,10 +39,11 @@ function Toggle({ id, checked, onChange, label, help }) {
   );
 }
 
-function SecretField({ id, label, value = '', configured = false, onChange, onClear, placeholder, help, icon }) {
+function SecretField({ id, label, value = '', configured = false, source = null, onChange, onClear, placeholder, help, icon }) {
   const [visible, setVisible] = useState(false);
   const isPendingClear = value === '__CLEAR__';
   const displayVal = isPendingClear ? '' : value === '••••••••' ? '' : value;
+  const fromEnvOnly = configured && source === 'env';
 
   return (
     <div className="field">
@@ -54,17 +55,19 @@ function SecretField({ id, label, value = '', configured = false, onChange, onCl
         {configured && !isPendingClear && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span className="badge badge-success" style={{ padding: '2px 8px', fontSize: '0.75rem' }}>
-              <CheckCircle2 size={12} /> Configured
+              <CheckCircle2 size={12} /> {fromEnvOnly ? 'Configured (.env)' : 'Configured'}
             </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: '1px 6px', fontSize: '0.75rem', height: 'auto', color: 'var(--danger, #dc2626)' }}
-              onClick={onClear}
-              title="Clear this key"
-            >
-              Clear
-            </button>
+            {!fromEnvOnly && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '1px 6px', fontSize: '0.75rem', height: 'auto', color: 'var(--danger, #dc2626)' }}
+                onClick={onClear}
+                title="Clear saved key"
+              >
+                Clear
+              </button>
+            )}
           </span>
         )}
         {isPendingClear && (
@@ -175,6 +178,7 @@ export default function AdminSettings() {
   const [form, setForm] = useState(null);
   const [system, setSystem] = useState(null);
   const [secretsConfigured, setSecretsConfigured] = useState({});
+  const [secretsSource, setSecretsSource] = useState({});
   const [auto, setAuto] = useState({ free: [], pro: [] });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -186,6 +190,7 @@ export default function AdminSettings() {
       setForm(r.settings);
       setSystem(r.system);
       setSecretsConfigured(r.secretsConfigured || {});
+      setSecretsSource(r.secretsSource || {});
       setAuto(r.automaticFeatures);
     }).catch(setError);
   }, []);
@@ -195,6 +200,10 @@ export default function AdminSettings() {
 
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const setNum = (k) => (e) => setForm({ ...form, [k]: e.target.value === '' ? '' : Number(e.target.value) });
+  const setPricePair = (usdKey, inrKey) => (e) => {
+    const val = e.target.value === '' ? '' : Number(e.target.value);
+    setForm({ ...form, [usdKey]: val, [inrKey]: val });
+  };
   const setText = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const clearSecret = (k) => setForm({ ...form, [k]: '__CLEAR__' });
 
@@ -203,12 +212,19 @@ export default function AdminSettings() {
     return kept.length ? kept : fallback;
   };
 
+  const currentPriceInput = form.proPriceUsd ?? form.proPriceInr ?? '';
+  const currentCompareInput = form.proComparePriceUsd ?? form.proComparePriceInr ?? '';
+  const previewPrice = Number(currentPriceInput) || 0;
+  const previewCompare = Number(currentCompareInput) || null;
+
   // What visitors will see once this form is saved.
   const previewPlans = {
     free: { tagline: form.freeTagline, priceNote: form.freePriceNote, features: lines(form.freeFeatures, auto.free) },
     pro: {
-      priceInr: Number(form.proPriceInr) || 0,
-      comparePriceInr: Number(form.proComparePriceInr) || null,
+      priceUsd: previewPrice,
+      priceInr: previewPrice,
+      comparePriceUsd: previewCompare,
+      comparePriceInr: previewCompare,
       tagline: form.proTagline,
       priceNote: form.proPriceNote,
       ribbon: form.proRibbon,
@@ -229,6 +245,7 @@ export default function AdminSettings() {
       setForm(res.settings);
       setSystem(res.system);
       setSecretsConfigured(res.secretsConfigured || {});
+      setSecretsSource(res.secretsSource || {});
       setAuto(res.automaticFeatures);
       reload();
       toast.success('Settings and gateway configuration saved successfully.');
@@ -281,7 +298,7 @@ export default function AdminSettings() {
               </div>
             </div>
             <p className="muted small" style={{ marginTop: 6 }}>
-              Enter your Stripe and NOWPayments credentials below. Once entered and saved, users can purchase the Pro plan ($30/year) using credit cards, Apple Pay, Google Pay, or cryptocurrencies.
+              Enter your Stripe and NOWPayments credentials below. Keys saved here are encrypted at rest and allow users to purchase the Pro plan (${previewPrice || 30}/year) using cards, Apple Pay, Google Pay, or cryptocurrencies.
             </p>
           </div>
 
@@ -298,6 +315,7 @@ export default function AdminSettings() {
                 label="Stripe Secret Key"
                 value={form.stripeSecretKey}
                 configured={Boolean(secretsConfigured.stripeSecretKey)}
+                source={secretsSource.stripeSecretKey}
                 onChange={(val) => setForm({ ...form, stripeSecretKey: val })}
                 onClear={() => clearSecret('stripeSecretKey')}
                 placeholder="sk_live_... or sk_test_..."
@@ -306,9 +324,9 @@ export default function AdminSettings() {
               />
 
               <Field
-                label="Stripe Publishable Key"
+                label="Stripe Publishable Key (optional)"
                 htmlFor="s-stripePublishableKey"
-                help="From Stripe Dashboard -> Developers -> API keys (e.g. pk_live_... or pk_test_...)."
+                help="Optional for hosted Stripe Checkout; stored for future client-side Stripe Elements."
               >
                 <input
                   id="s-stripePublishableKey"
@@ -325,6 +343,7 @@ export default function AdminSettings() {
               label="Stripe Webhook Signing Secret"
               value={form.stripeWebhookSecret}
               configured={Boolean(secretsConfigured.stripeWebhookSecret)}
+              source={secretsSource.stripeWebhookSecret}
               onChange={(val) => setForm({ ...form, stripeWebhookSecret: val })}
               onClear={() => clearSecret('stripeWebhookSecret')}
               placeholder="whsec_..."
@@ -352,6 +371,7 @@ export default function AdminSettings() {
                 label="NOWPayments API Key"
                 value={form.nowpaymentsApiKey}
                 configured={Boolean(secretsConfigured.nowpaymentsApiKey)}
+                source={secretsSource.nowpaymentsApiKey}
                 onChange={(val) => setForm({ ...form, nowpaymentsApiKey: val })}
                 onClear={() => clearSecret('nowpaymentsApiKey')}
                 placeholder="e.g. ABC1234-XYZ5678-..."
@@ -364,10 +384,11 @@ export default function AdminSettings() {
                 label="NOWPayments IPN Secret Key"
                 value={form.nowpaymentsIpnSecret}
                 configured={Boolean(secretsConfigured.nowpaymentsIpnSecret)}
+                source={secretsSource.nowpaymentsIpnSecret}
                 onChange={(val) => setForm({ ...form, nowpaymentsIpnSecret: val })}
                 onClear={() => clearSecret('nowpaymentsIpnSecret')}
                 placeholder="e.g. your_ipn_secret_key"
-                help="From NOWPayments Dashboard -> Settings -> Payment settings -> Instant Payment Notifications (IPN)."
+                help="Required for webhook verification. From NOWPayments Dashboard -> Settings -> Payment settings -> Instant Payment Notifications (IPN)."
                 icon={<Key size={14} />}
               />
             </div>
@@ -410,6 +431,7 @@ export default function AdminSettings() {
             label="Google Gemini API Key"
             value={form.geminiApiKey}
             configured={Boolean(secretsConfigured.geminiApiKey)}
+            source={secretsSource.geminiApiKey}
             onChange={(val) => setForm({ ...form, geminiApiKey: val })}
             onClear={() => clearSecret('geminiApiKey')}
             placeholder="AIzaSy..."
@@ -451,11 +473,11 @@ export default function AdminSettings() {
             <p className="muted small">The price and wording on the plan cards, shown on the home page, the pricing page and in billing.</p>
           </div>
           <div className="grid grid-2">
-            <Field label="Pro price (USD)" htmlFor="s-proPriceInr" help="Annual payment in USD ($30/year). Applies to new orders only.">
-              <input id="s-proPriceInr" className="input" type="number" min={1} value={form.proPriceInr} onChange={setNum('proPriceInr')} />
+            <Field label="Pro price (USD)" htmlFor="s-proPriceUsd" help={`Annual payment in USD ($${previewPrice || 30}/year). Applies to new orders only.`}>
+              <input id="s-proPriceUsd" className="input" type="number" min={1} value={currentPriceInput} onChange={setPricePair('proPriceUsd', 'proPriceInr')} />
             </Field>
-            <Field label="Was price (USD)" htmlFor="s-proComparePriceInr" help="Shown crossed out before the price, for a sale. 0 hides it.">
-              <input id="s-proComparePriceInr" className="input" type="number" min={0} value={form.proComparePriceInr} onChange={setNum('proComparePriceInr')} />
+            <Field label="Was price (USD)" htmlFor="s-proComparePriceUsd" help="Shown crossed out before the price, for a sale. 0 hides it.">
+              <input id="s-proComparePriceUsd" className="input" type="number" min={0} value={currentCompareInput} onChange={setPricePair('proComparePriceUsd', 'proComparePriceInr')} />
             </Field>
           </div>
 

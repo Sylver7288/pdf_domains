@@ -17,7 +17,9 @@ export function getRuntimeSettings() {
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const SERVER_DIR = path.resolve(here, '..');
+export const SERVER_DIR = fs.existsSync(path.resolve(here, '../src/legacy'))
+  ? path.resolve(here, '../src/legacy')
+  : path.resolve(here, '..');
 export const ROOT_DIR = SERVER_DIR;
 
 // Values already present in the real environment always win over .env.
@@ -117,7 +119,7 @@ export const config = {
 
   jwtSecret,
   jwtExpiresDays: int('JWT_EXPIRES_DAYS', 7),
-  cookieSecure: bool('COOKIE_SECURE', false),
+  cookieSecure: bool('COOKIE_SECURE', isProd && /^https:/i.test(env.APP_URL || '')),
   bcryptRounds: int('BCRYPT_ROUNDS', env.NODE_ENV === 'test' ? 4 : 12),
 
   admin: {

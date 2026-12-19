@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Coins, CreditCard, Crown, Lock, PartyPopper, Receipt, ShieldCheck, Sparkles } from 'lucide-react';
+import { Check, Coins, CreditCard, Crown, PartyPopper, Receipt, ShieldCheck, Sparkles } from 'lucide-react';
 import { get, post } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useConfig, useToast } from '../../context/AppContext.jsx';
-import { formatDate, formatDateTime, formatUsd } from '../../lib/format.js';
+import { formatDate, formatDateTime, formatMoney, formatUsd } from '../../lib/format.js';
 import { Alert, Empty, PageHead, PageLoader } from '../../components/ui.jsx';
 import { ComparisonTable, PriceTag } from '../../components/Pricing.jsx';
 import { useTitle } from '../../components/layouts.jsx';
@@ -25,15 +25,14 @@ export default function Billing() {
   const [payments, setPayments] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [pending, setPending] = useState(null);
   const [justUpgraded, setJustUpgraded] = useState(false);
   const busyRef = useRef(false);
 
   const isPro = user.plan === 'pro';
-  const price = config?.pro?.priceUsd ?? config?.pro?.priceInr ?? 30;
+  const price = config?.pro?.priceUsd || config?.pro?.priceInr || 30;
+  const comparePrice = config?.plans?.pro?.comparePriceUsd || config?.plans?.pro?.comparePriceInr || null;
   const stripeOn = config?.features?.stripe;
   const cryptoOn = config?.features?.crypto;
-  const paymentsOn = config?.features?.payments;
   const isDev = config?.environment === 'development';
   const needsVerify = useNeedsVerification();
 
@@ -145,13 +144,6 @@ export default function Billing() {
           <Alert kind="success"><strong>Welcome to Pro!</strong> Unlimited PDF operations and all premium features are now unlocked.</Alert>
         </div>
       )}
-      {pending && (
-        <div className="mb-2">
-          <Alert kind="warning">
-            <strong>Your payment was received, but we could not confirm it just yet.</strong> {pending.message} Do not pay again. Pro is normally activated automatically within a minute, and you can refresh this page to check. If it does not appear, contact support with payment id <code>{pending.paymentId}</code>.
-          </Alert>
-        </div>
-      )}
 
       <div className="billing-grid mb-2">
         <div className="card card-pad stack stack-md">
@@ -164,7 +156,7 @@ export default function Billing() {
             {isPro && <Crown size={22} style={{ color: '#e5a100' }} />}
           </div>
           <p className="muted small">
-            {isPro ? `Pro unlocked on ${formatDate(user.planActivatedAt)}. Yearly plan ($30/year).` : `You are on the Free plan. Upgrade for ${formatUsd(price * 100)}/year and unlock Pro.`}
+            {isPro ? `Pro unlocked on ${formatDate(user.planActivatedAt)}. Yearly plan (${formatUsd(price * 100)}/year).` : `You are on the Free plan. Upgrade for ${formatUsd(price * 100)}/year and unlock Pro.`}
           </p>
           {isPro && <Link to="/dashboard" className="btn btn-secondary">Go to dashboard</Link>}
         </div>
@@ -173,7 +165,7 @@ export default function Billing() {
           <div className="card card-pad upgrade-card stack stack-md">
             <span className="pill-pro" style={{ alignSelf: 'flex-start' }}><Crown size={10} /> Pro</span>
             <div>
-              <PriceTag amountInr={price} compareInr={config?.plans?.pro?.comparePriceInr} note={config?.plans?.pro?.priceNote ?? '/ year'} />
+              <PriceTag amountUsd={price} compareUsd={comparePrice} note={config?.plans?.pro?.priceNote ?? '/ year'} />
               <p className="muted small mt-1">Choose Credit/Debit Card or Cryptocurrency:</p>
             </div>
             <ul className="plan-features compact">
@@ -236,7 +228,7 @@ export default function Billing() {
                     <td data-label="Description">Pro plan (yearly)</td>
                     <td data-label="Order"><code className="small">{p.orderId}</code></td>
                     <td data-label="Payment id"><code className="small">{p.paymentId || '-'}</code></td>
-                    <td data-label="Amount" className="num">{formatInr(p.amount)}</td>
+                    <td data-label="Amount" className="num">{formatMoney(p.amount, p.currency)}</td>
                     <td data-label="Status">{STATUS[p.status]}</td>
                   </tr>
                 ))}

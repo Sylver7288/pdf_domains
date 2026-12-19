@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { db } from '../db.js';
 import { ensureDir, removeDir, removeFile } from '../lib/util.js';
+import { purgeExpiredTokens } from './emailTokens.js';
 
 // Output files live at data/outputs/<userId>/<operationId>. The database stores the path relative
 // to the data directory, and every read goes through resolveStored() so it cannot escape it.
@@ -48,6 +49,7 @@ export async function cleanupExpired() {
   }
 
   db.prepare('DELETE FROM revoked_tokens WHERE expires_at < ?').run(Date.now());
+  purgeExpiredTokens();
 
   let tmpRemoved = 0;
   try {

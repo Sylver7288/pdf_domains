@@ -17,6 +17,7 @@ export const billingRouter = express.Router();
 billingRouter.use(requireAuth);
 
 const ORDER_REUSE_MS = 30 * 60 * 1000;
+const currentProPrice = (s) => s.proPriceUsd || s.proPriceInr || 30;
 
 // Step 1: create (or reuse) a Razorpay order. The price comes from server settings, not from the browser.
 billingRouter.post(
@@ -25,7 +26,7 @@ billingRouter.post(
   asyncHandler(async (req, res) => {
     if (req.user.plan === 'pro') throw conflict('You already have Pro. Thank you for your support!', 'ALREADY_PRO');
     const s = getSettings();
-    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const price = currentProPrice(s);
     const amount = price * 100;
     const currency = s.currency || 'USD';
 
@@ -118,7 +119,7 @@ billingRouter.post(
   asyncHandler(async (req, res) => {
     if (req.user.plan === 'pro') throw conflict('You already have Pro. Thank you for your support!', 'ALREADY_PRO');
     const s = getSettings();
-    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const price = currentProPrice(s);
     const amountCents = price * 100;
     const successUrl = `${config.appUrl}/billing?stripe_session_id={CHECKOUT_SESSION_ID}&stripe_success=true`;
     const cancelUrl = `${config.appUrl}/billing?stripe_canceled=true`;
@@ -154,16 +155,26 @@ billingRouter.post(
     const order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ? AND user_id = ?').get(session.id, req.user.id);
     if (!order) throw notFound('Order record not found on your account.');
 
+    if (session.currency && String(session.currency).toLowerCase() !== String(order.currency || 'USD').toLowerCase()) {
+      logActivity(req.user.id, 'payment_verification_failed', 'Stripe currency mismatch for ' + session.id, req.ip);
+      throw new ApiError(400, 'PAYMENT_MISMATCH', 'This payment currency does not match the order. Pro was not activated.');
+    }
+
+    const paidAmount = session.amount_total != null ? Number(session.amount_total) : null;
     const result = activateProForOrder({
       orderId: session.id,
       paymentId: String(session.payment_intent || session.id),
       via: 'stripe_checkout',
       expectedUserId: req.user.id,
-      paidAmount: order.amount,
+      paidAmount,
     });
 
     if (!result.ok) {
       if (result.reason === 'payment_reused') throw conflict('That payment has already been credited.');
+      if (result.reason === 'amount_mismatch' || result.reason === 'amount_missing') {
+        logActivity(req.user.id, 'payment_verification_failed', 'Stripe amount mismatch for ' + session.id, req.ip);
+        throw new ApiError(400, 'PAYMENT_MISMATCH', 'This payment amount does not match the order. Pro was not activated.');
+      }
       throw new ApiError(400, 'ACTIVATION_FAILED', 'Could not activate Pro. Please contact support.');
     }
 
@@ -179,7 +190,7 @@ billingRouter.post(
   asyncHandler(async (req, res) => {
     if (req.user.plan === 'pro') throw conflict('You already have Pro. Thank you for your support!', 'ALREADY_PRO');
     const s = getSettings();
-    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const price = currentProPrice(s);
     const amount = price * 100;
     const orderId = 'pg_crypto_' + req.user.id + '_' + Date.now().toString(36);
     const successUrl = `${config.appUrl}/billing?crypto_success=true`;
@@ -210,7 +221,7 @@ billingRouter.post(
   asyncHandler(async (req, res) => {
     if (config.isProd) throw new ApiError(403, 'FORBIDDEN', 'Dev simulation is only available in development mode.');
     const s = getSettings();
-    const price = s.proPriceUsd ?? s.proPriceInr ?? 30;
+    const price = currentProPrice(s);
     const amount = price * 100;
     const orderId = 'dev_sim_' + req.user.id + '_' + Date.now().toString(36);
 
@@ -291,40 +302,76 @@ export function stripeWebhook(req, res) {
     if (session?.id && session?.payment_status === 'paid') {
       const order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ?').get(session.id);
       if (order) {
-        activateProForOrder({
+        const currencyMatches = !session.currency || String(session.currency).toLowerCase() === String(order.currency || 'USD').toLowerCase();
+        const paidAmount = currencyMatches && session.amount_total != null ? Number(session.amount_total) : null;
+        const result = activateProForOrder({
           orderId: session.id,
           paymentId: String(session.payment_intent || session.id),
           via: 'stripe_webhook',
-          paidAmount: order.amount,
+          paidAmount,
         });
+        if (!result.ok) console.warn('[billing] stripe webhook not applied for session ' + session.id + ': ' + result.reason);
       }
     }
   }
   res.json({ ok: true });
 }
 
-export function cryptoWebhook(req, res) {
+export async function cryptoWebhook(req, res) {
+  if (!cryptoConfigured() || !config.crypto.ipnSecret) {
+    return res.status(503).json({ ok: false, error: { code: 'WEBHOOK_NOT_CONFIGURED', message: 'Crypto IPN webhook secret is not configured.' } });
+  }
+
   const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
   let body = req.body;
   if (typeof body === 'string' || Buffer.isBuffer(body)) {
-    try { body = JSON.parse(raw); } catch { return res.status(400).json({ ok: false }); }
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return res.status(400).json({ ok: false, error: { code: 'BAD_JSON', message: 'Invalid payload.' } });
+    }
   }
-  if (config.crypto.ipnSecret && !verifyCryptoIpnSignature(body, req.get('x-nowpayments-sig'))) {
-    return res.status(400).json({ ok: false, error: 'Invalid IPN signature.' });
+  if (!body || typeof body !== 'object' || !verifyCryptoIpnSignature(body, req.get('x-nowpayments-sig'))) {
+    return res.status(400).json({ ok: false, error: { code: 'INVALID_SIGNATURE', message: 'Invalid IPN signature.' } });
   }
 
-  const status = body?.payment_status;
-  const orderId = body?.order_id;
-  if (['finished', 'confirmed', 'sending'].includes(status) && orderId) {
+  const status = String(body.payment_status || '').toLowerCase();
+  const orderId = typeof body.order_id === 'string' ? body.order_id : '';
+  if (status === 'finished' && orderId) {
     const order = db.prepare('SELECT * FROM payments WHERE razorpay_order_id = ?').get(orderId);
     if (order) {
-      activateProForOrder({
+      if (body.pay_amount != null && body.actually_paid != null && Number(body.actually_paid) < Number(body.pay_amount)) {
+        console.warn('[billing] crypto IPN underpaid for order ' + orderId);
+        return res.json({ ok: true });
+      }
+      const currencyOk = !body.price_currency || String(body.price_currency).toLowerCase() === String(order.currency || 'USD').toLowerCase();
+      let paidAmount = currencyOk && body.price_amount != null && Number.isFinite(Number(body.price_amount))
+        ? Math.round(Number(body.price_amount) * 100)
+        : null;
+
+      if (body.payment_id) {
+        const remote = await fetchCryptoPayment(body.payment_id);
+        if (remote) {
+          if (String(remote.payment_status || '').toLowerCase() !== 'finished' ||
+              (remote.order_id && remote.order_id !== orderId) ||
+              (remote.price_amount != null && Math.round(Number(remote.price_amount) * 100) !== order.amount)) {
+            console.warn('[billing] crypto remote payment verification mismatch for order ' + orderId);
+            return res.status(400).json({ ok: false, error: { code: 'PAYMENT_MISMATCH', message: 'Crypto payment verification failed.' } });
+          }
+          if (paidAmount == null && remote.price_amount != null) {
+            paidAmount = Math.round(Number(remote.price_amount) * 100);
+          }
+        }
+      }
+
+      const result = activateProForOrder({
         orderId,
         paymentId: String(body.payment_id || body.invoice_id || orderId),
         via: 'crypto_ipn',
-        paidAmount: order.amount,
+        paidAmount,
       });
+      if (!result.ok) console.warn('[billing] crypto IPN not applied for order ' + orderId + ': ' + result.reason);
     }
   }
-  res.json({ ok: true });
+  return res.json({ ok: true });
 }

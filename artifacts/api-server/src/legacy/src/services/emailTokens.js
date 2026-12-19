@@ -51,5 +51,5 @@ export function consumeToken(raw, kind) {
 }
 
 export function purgeExpiredTokens() {
-  db.prepare('DELETE FROM email_tokens WHERE expires_at < ? OR used_at IS NOT NULL').run(Date.now() - HOUR);
+  return db.prepare('DELETE FROM email_tokens WHERE expires_at < ?').run(Date.now() - HOUR).changes;
 }

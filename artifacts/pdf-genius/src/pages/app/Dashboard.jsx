@@ -4,7 +4,7 @@ import { ArrowRight, Crown, Download, FileText, Globe, History as HistoryIcon, S
 import { get } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { TOOLS, toolLabel } from '../../lib/tools.js';
-import { activityLabel, formatBytes, formatDate, formatInr, formatNumber, timeAgo } from '../../lib/format.js';
+import { activityLabel, formatBytes, formatDate, formatMoney, formatNumber, timeAgo } from '../../lib/format.js';
 import { Alert, Empty, Meter, PageHead, PageLoader, PlanBadge, StatusBadge } from '../../components/ui.jsx';
 import { BarChart } from '../../components/BarChart.jsx';
 import { useTitle } from '../../components/layouts.jsx';
@@ -123,7 +123,7 @@ export default function Dashboard() {
           <div className="stat-value" style={{ fontSize: '1.4rem', marginTop: 10 }}>{isPro ? 'Pro' : 'Free'}</div>
           <div className="stat-sub">
             {isPro
-              ? `Unlocked ${formatDate(user.planActivatedAt)}${lastPayment ? ` | paid ${formatInr(lastPayment.amount)}` : ''}`
+              ? `Unlocked ${formatDate(user.planActivatedAt)}${lastPayment ? ` | paid ${formatMoney(lastPayment.amount, lastPayment.currency)}` : ''}`
               : 'Member since ' + formatDate(user.createdAt)}
           </div>
         </div>

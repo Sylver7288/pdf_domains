@@ -7,7 +7,7 @@ import { formatUsd } from '../lib/format.js';
 // A plan price with its optional crossed-out "was" price and the short note beside it.
 export function PriceTag({ amountInr, amountUsd, amount, compareInr, compareUsd, compare, note }) {
   const amt = amount ?? amountUsd ?? amountInr ?? 0;
-  const cmp = compare ?? compareUsd ?? compareInr;
+  const cmp = (compare ?? compareUsd ?? compareInr) || null;
   return (
     <div className="price">
       {cmp ? <s className="was" aria-label={"Was " + formatUsd(cmp * 100)}>{formatUsd(cmp * 100)}</s> : null}
@@ -58,7 +58,7 @@ export function PricingCards({ plans, preview = false }) {
         {pro.ribbon && <span className="ribbon">{pro.ribbon}</span>}
         <h3>Pro</h3>
         {pro.tagline && <p className="muted small">{pro.tagline}</p>}
-        <PriceTag amountInr={pro.priceInr} compareInr={pro.comparePriceInr} note={pro.priceNote} />
+        <PriceTag amountUsd={pro.priceUsd ?? pro.priceInr} compareUsd={pro.comparePriceUsd ?? pro.comparePriceInr} note={pro.priceNote} />
         <ul className="plan-features">
           {pro.features.map((f, i) => (
             <li key={i + f}><Check size={17} /> <span>{f}</span></li>
@@ -85,7 +85,7 @@ export function ComparisonTable() {
     ['Files per merge or image to PDF', f.maxFiles, p.maxFiles],
     ['PDF to image: pages per conversion', f.maxImagePages, p.maxImagePages],
     ['PDF to image: maximum resolution', f.maxImageDpi + ' DPI', p.maxImageDpi + ' DPI'],
-    ['Merge, split, watermark, image to PDF', yes, yes],
+    ['Merge, split, rotate, watermark, image to PDF', yes, yes],
     ['Light and recommended compression', yes, yes],
     ['Maximum compression', no, yes],
     ['Password protection (AES-256)', yes, yes],
@@ -95,6 +95,7 @@ export function ComparisonTable() {
     ['Saved documents for AI', f.maxDocuments, p.maxDocuments],
     ['Domains monitored', f.maxDomains ?? '-', p.maxDomains ?? '-'],
     ['Expiry reminders by email and Telegram', yes, yes],
+    ['Domain failover & Telegram page routing', no, p.maxFailoverGroups ? `Up to ${p.maxFailoverGroups} groups` : yes],
   ];
   return (
     <div className="card table-wrap">

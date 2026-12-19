@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm run build && pnpm run start",
+    "dev": "tsx ./src/legacy/src/index.js",
     "build": "node ./build.mjs",
     "start": "tsx ./src/legacy/src/index.js",
     "test": "node --import tsx --test --test-concurrency=1 tests/*.test.js",

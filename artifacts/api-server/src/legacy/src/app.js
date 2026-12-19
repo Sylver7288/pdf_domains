@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { config } from './config.js';
 import { securityHeaders, csrfGuard, apiLimiter } from './middleware/security.js';
 import { attachUser } from './middleware/auth.js';
+import { asyncHandler } from './lib/errors.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { publicRouter } from './routes/public.js';
 import { authRouter } from './routes/auth.js';
@@ -30,7 +31,7 @@ export function createApp() {
   // The webhook signature covers the raw bytes, so it is registered before the JSON parser.
   app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: '1mb' }), razorpayWebhook);
   app.post('/api/billing/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhook);
-  app.post('/api/billing/crypto/webhook', express.raw({ type: 'application/json', limit: '1mb' }), cryptoWebhook);
+  app.post('/api/billing/crypto/webhook', express.raw({ type: 'application/json', limit: '1mb' }), asyncHandler(cryptoWebhook));
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());

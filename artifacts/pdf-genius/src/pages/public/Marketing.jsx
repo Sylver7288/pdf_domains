@@ -183,6 +183,7 @@ function Legal({ title, updated, children }) {
 export function Terms() {
   const { config } = useConfig();
   const email = config?.supportEmail || 'support@pdfgenius.ai';
+  const priceFormatted = formatUsd((config?.pro?.priceUsd || config?.pro?.priceInr || 30) * 100);
   return (
     <Legal title="Terms of service" updated="14 October 2026">
       <h2>Using the service</h2>
@@ -190,7 +191,7 @@ export function Terms() {
       <h2>Your content</h2>
       <p>You keep all rights to the documents you upload. You confirm that you have the right to process them and that they do not break the law or anyone else's rights. We use your files only to provide the features you ask for.</p>
       <h2>Plans and limits</h2>
-      <p>The Free plan includes a fixed allowance of PDF operations and AI queries. Pro is an annual payment ($30/year) that raises or removes those limits as described on the pricing page. Pro AI use is subject to a fair-use daily allowance. Limits may be adjusted by the administrator, and changes apply to new usage.</p>
+      <p>The Free plan includes a fixed allowance of PDF operations and AI queries. Pro is an annual payment ({priceFormatted}/year) that raises or removes those limits as described on the pricing page. Pro AI use is subject to a fair-use daily allowance. Limits may be adjusted by the administrator, and changes apply to new usage.</p>
       <h2>Payments</h2>
       <p>Payments are processed securely by Stripe and Cryptocurrency gateways. Pro is activated only after we verify the payment with the payment provider. If a payment is completed but Pro does not appear, contact us at <a href={`mailto:${email}`}>{email}</a> with your payment reference.</p>
       <h2>Acceptable use</h2>

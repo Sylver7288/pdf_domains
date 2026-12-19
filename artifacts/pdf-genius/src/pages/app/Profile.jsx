@@ -131,7 +131,7 @@ function DangerZone() {
   return (
     <div className="card card-pad stack stack-md danger-zone">
       <h3 className="row"><TriangleAlert size={18} /> Delete account</h3>
-      <p className="muted small">Permanently deletes your account, stored files, documents, history and payment records. This cannot be undone and Pro access is not transferable.</p>
+      <p className="muted small">Permanently deletes your account, stored files, documents, monitored domains and history. Completed payment records are anonymised for accounting. This cannot be undone and Pro access is not transferable.</p>
       <div><button type="button" className="btn btn-danger-ghost" onClick={() => setOpen(true)}>Delete my account</button></div>
       <Modal open={open} title="Delete your account?" onClose={() => !busy && setOpen(false)}>
         <form className="stack stack-md" onSubmit={remove}>

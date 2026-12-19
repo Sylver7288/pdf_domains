@@ -33,7 +33,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // browser supplies an Origin, it must be our own.
 export function csrfGuard(req, res, next) {
   if (SAFE_METHODS.has(req.method)) return next();
-  if (req.path === '/billing/webhook') return next();
+  if (['/billing/webhook', '/billing/stripe/webhook', '/billing/crypto/webhook'].includes(req.path)) return next();
 
   if (req.get('x-requested-with') !== 'pdfgenius') {
     return next(new ApiError(403, 'CSRF', 'This request was blocked for your safety. Please reload the page and try again.'));

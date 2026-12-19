@@ -3,7 +3,7 @@ import { db } from '../db.js';
 import { config, emailEnabled } from '../config.js';
 import { ApiError, badRequest, conflict } from '../lib/errors.js';
 import { hasFailoverAccess } from '../plans.js';
-import { getAlertSettings } from './domains.js';
+import { getAlertSettings, isOutgoingTelegramTokenUsed } from './domains.js';
 import { sendMail } from './mailer.js';
 import { TELEGRAM_TOKEN, escapeTelegram, sendTelegram } from './telegram.js';
 import { parsePageStatus, matchingPageTargets, applyPageStatus } from './telegramPageAutomation.js';
@@ -84,7 +84,7 @@ export async function saveTelegramReportSettings(userId, input) {
   if (!TELEGRAM_TOKEN.test(token)) throw badRequest('Enter the dedicated receiving bot token.', 'BOT_TOKEN_REQUIRED');
   const tokenHash = hash(token);
   if (db.prepare('SELECT user_id FROM telegram_report_receivers WHERE token_hash = ? AND user_id <> ?').get(tokenHash, userId) ||
-      db.prepare('SELECT user_id FROM domain_alert_settings WHERE telegram_token = ?').get(token)) {
+      isOutgoingTelegramTokenUsed(token)) {
     throw conflict('Use a dedicated receiving bot, not one shared by another account or outgoing alerts.', 'BOT_ALREADY_USED');
   }
   inFlight.add(userId);

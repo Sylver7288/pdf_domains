@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, CircleAlert, Receipt } from 'lucide-react';
 import { get } from '../../lib/api.js';
-import { formatBytes, formatDateTime, formatInr, formatNumber } from '../../lib/format.js';
+import { formatBytes, formatDateTime, formatInr, formatMoney, formatNumber } from '../../lib/format.js';
 import { toolLabel } from '../../lib/tools.js';
 import { Alert, Empty, PageHead, PageLoader, Pagination, StatusBadge } from '../../components/ui.jsx';
 import { BarChart } from '../../components/BarChart.jsx';
@@ -166,7 +166,7 @@ export function AdminPayments() {
                         <td data-label="Date" className="nowrap">{formatDateTime(p.paidAt || p.createdAt)}</td>
                         <td data-label="User" className="cell-stack"><div className="cell-main">{p.userName}</div><div className="cell-sub truncate">{p.userEmail}</div></td>
                         <td data-label="Order and payment"><code className="small">{p.orderId}</code><div className="cell-sub"><code className="small">{p.paymentId || 'no payment yet'}</code></div></td>
-                        <td data-label="Amount" className="num">{formatInr(p.amount)}</td>
+                        <td data-label="Amount" className="num">{formatMoney(p.amount, p.currency)}</td>
                         <td data-label="Status">{PAY_STATUS[p.status]}{p.verifiedVia && <div className="cell-sub">verified via {p.verifiedVia}</div>}</td>
                       </tr>
                     ))}

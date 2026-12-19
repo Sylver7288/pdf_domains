@@ -5,6 +5,7 @@ import {
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useConfig } from '../../context/AppContext.jsx';
 import { AI_MODES, TOOLS } from '../../lib/tools.js';
+import { formatUsd } from '../../lib/format.js';
 import { FaqList, PricingCards } from '../../components/Pricing.jsx';
 import { useTitle } from '../../components/layouts.jsx';
 
@@ -66,6 +67,7 @@ export default function Home() {
   const { config } = useConfig();
   const free = config?.plans?.free?.limits;
   const days = config?.retentionDays ?? 7;
+  const priceFormatted = formatUsd((config?.pro?.priceUsd || config?.pro?.priceInr || 30) * 100);
 
   return (
     <>
@@ -91,7 +93,7 @@ export default function Home() {
             <ul className="hero-points">
               <li><Check size={16} /> {free ? `${free.pdfOps} free PDF operations and ${free.aiQueries} AI queries` : 'A free allowance to start'}</li>
               <li><Check size={16} /> No credit card</li>
-              <li><Check size={16} /> Upgrade to Pro anytime ($30/year)</li>
+              <li><Check size={16} /> Upgrade to Pro anytime ({priceFormatted}/year)</li>
             </ul>
           </div>
           <HeroVisual />
@@ -102,7 +104,7 @@ export default function Home() {
         <div className="container">
           <div className="section-head">
             <span className="eyebrow">PDF tools</span>
-            <h2 id="tools-h">Seven tools. Real processing, no shortcuts.</h2>
+            <h2 id="tools-h">Eight tools. Real processing, no shortcuts.</h2>
             <p>Every tool works on your actual file and gives you a real result you can download.</p>
           </div>
           <div className="grid grid-4 tool-grid">
@@ -241,7 +243,7 @@ export default function Home() {
           <div className="section-head">
             <span className="eyebrow">Pricing</span>
             <h2 id="pricing-h">Simple pricing. Billed yearly.</h2>
-            <p>Start free. Upgrade to Pro with a simple yearly payment of $30 when you need more.</p>
+            <p>Start free. Upgrade to Pro with a simple yearly payment of {priceFormatted} when you need more.</p>
           </div>
           <PricingCards />
         </div>

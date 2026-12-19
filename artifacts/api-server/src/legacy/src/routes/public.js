@@ -8,11 +8,12 @@ export const publicRouter = express.Router();
 // Everything here is safe to show to anyone. Secrets never appear in this payload.
 publicRouter.get('/config', (req, res) => {
   const s = getSettings();
+  const proPrice = s.proPriceUsd || s.proPriceInr || 30;
   res.json({
     ok: true,
     app: { name: 'PDF Genius AI' },
     plans: planCatalog(),
-    pro: { price: s.proPriceUsd || s.proPriceInr || 30, priceUsd: s.proPriceUsd || s.proPriceInr || 30, priceInr: s.proPriceUsd || s.proPriceInr || 30, currency: 'USD', billingPeriod: 'year', oneTime: false },
+    pro: { price: proPrice, priceUsd: proPrice, priceInr: proPrice, currency: 'USD', billingPeriod: 'year', oneTime: false },
     features: {
       ai: aiConfigured(),
       payments: paymentsConfigured(),
