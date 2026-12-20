@@ -74,6 +74,14 @@ export const initials = (email, fallbackName) => {
   return (source[0] || '?').toUpperCase();
 };
 
+export const emailFirstName = (email, fallbackName = '') => {
+  const local = String(email || '').trim().split('@')[0] || '';
+  const firstPart = local.split(/[._+-]+/).find(Boolean) || '';
+  const cleaned = firstPart.replace(/\d+$/, '') || firstPart;
+  if (!cleaned) return String(fallbackName || '').trim().split(/\s+/)[0] || 'there';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+};
+
 const ACTIVITY_LABELS = {
   register: 'Account created',
   login: 'Signed in',

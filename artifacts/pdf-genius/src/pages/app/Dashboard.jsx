@@ -4,7 +4,7 @@ import { ArrowRight, Crown, Download, FileText, Globe, History as HistoryIcon, S
 import { get } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { TOOLS, toolLabel } from '../../lib/tools.js';
-import { activityLabel, formatBytes, formatDate, formatMoney, formatNumber, timeAgo } from '../../lib/format.js';
+import { activityLabel, emailFirstName, formatBytes, formatDate, formatMoney, formatNumber, timeAgo } from '../../lib/format.js';
 import { Alert, Empty, Meter, PageHead, PageLoader, PlanBadge, StatusBadge } from '../../components/ui.jsx';
 import { BarChart } from '../../components/BarChart.jsx';
 import { useTitle } from '../../components/layouts.jsx';
@@ -103,7 +103,7 @@ export default function Dashboard() {
   const { usage, stats, series, recent, activity, lastPayment } = data;
   const isPro = user.plan === 'pro';
   const chart = series.map((d) => ({ label: new Date(d.day + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }), values: { pdf: d.pdf, ai: d.ai } }));
-  const first = user.name.split(' ')[0];
+  const first = emailFirstName(user.email, user.name);
 
   return (
     <div className="page">
