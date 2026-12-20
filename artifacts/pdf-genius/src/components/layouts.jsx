@@ -285,7 +285,7 @@ function UserFoot({ showPlan = true }) {
         </div>
       )}
       <div className="user-chip">
-        <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
+        <span className="avatar" aria-hidden="true">{initials(user.email, user.name)}</span>
         <div className="who truncate">
           <strong className="truncate">{user.name}</strong>
           <span>{user.plan === 'pro' ? 'Pro plan' : 'Free plan'}</span>

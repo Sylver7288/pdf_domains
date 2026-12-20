@@ -69,13 +69,10 @@ export function compact(n) {
 
 export const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
-export const initials = (name) =>
-  String(name || '?')
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0].toUpperCase())
-    .join('');
+export const initials = (email, fallbackName) => {
+  const source = String(email || fallbackName || '?').trim();
+  return (source[0] || '?').toUpperCase();
+};
 
 const ACTIVITY_LABELS = {
   register: 'Account created',

@@ -38,7 +38,7 @@ function ProfileForm() {
     <form className="card card-pad stack stack-md" onSubmit={save}>
       <h3>Account details</h3>
       <div className="row" style={{ gap: 16 }}>
-        <span className="avatar" style={{ width: 56, height: 56, fontSize: '1.2rem' }} aria-hidden="true">{initials(user.name)}</span>
+        <span className="avatar" style={{ width: 56, height: 56, fontSize: '1.2rem' }} aria-hidden="true">{initials(user.email, user.name)}</span>
         <div>
           <div className="row"><strong>{user.name}</strong> <PlanBadge plan={user.plan} /> {user.role === 'admin' && <span className="badge badge-info">Admin</span>}</div>
           <div className="small muted">Member since {formatDate(user.createdAt)} | last sign-in {formatDateTime(user.lastLoginAt)}</div>
