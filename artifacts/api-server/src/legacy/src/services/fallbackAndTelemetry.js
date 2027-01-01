@@ -46,7 +46,7 @@ export function appendForwardedPathAndQuery(destinationUrl, { subPath = '', quer
 
   if (query && typeof query === 'object') {
     for (const [key, rawVal] of Object.entries(query)) {
-      if (key === 'path' || !key || key.length > 100) continue;
+      if (key === 'path' || key === 'timestamp' || !key || key.length > 100) continue;
       if (target.searchParams.has(key)) continue;
       const val = Array.isArray(rawVal) ? rawVal[0] : rawVal;
       if (typeof val === 'string' && val.length <= 500) {

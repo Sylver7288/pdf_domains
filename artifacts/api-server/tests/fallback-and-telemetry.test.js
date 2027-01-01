@@ -14,7 +14,7 @@ test('appendForwardedPathAndQuery forwards sub-paths and query params safely wit
   assert.equal(
     appendForwardedPathAndQuery('https://mirror.example.com/', {
       subPath: 'promo/landing',
-      query: { utm_source: 'fb', ref: 'abc' },
+      query: { utm_source: 'fb', ref: 'abc', timestamp: '12345.678' },
     }),
     'https://mirror.example.com/promo/landing?utm_source=fb&ref=abc',
   );
