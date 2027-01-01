@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FolderOpen, History, CreditCard, UserCircle, ShieldCheck, LogOut, Menu, X, Crown, Users,
-  Receipt, Activity, Settings, BarChart3, ArrowLeft, Lock, Globe, BellRing,
+  Receipt, Activity, Settings, BarChart3, ArrowLeft, Lock, Globe, BellRing, ShieldAlert,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useConfig } from '../context/AppContext.jsx';
@@ -326,6 +326,7 @@ export function AppLayout() {
               <div className="sidebar-label">Monitoring</div>
               <SideLink to="/domains" icon={Globe} end>Domain monitor</SideLink>
               <SideLink to="/domains/failover" icon={ShieldCheck}>Domain failover</SideLink>
+              <SideLink to="/domains/failover/indonesia" icon={ShieldAlert}>Indonesia checker</SideLink>
               <SideLink to="/domains/alerts" icon={BellRing}>Domain alerts</SideLink>
             </div>
             <div className="sidebar-section">

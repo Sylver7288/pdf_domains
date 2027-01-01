@@ -3,7 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { config } from './config.js';
-import { securityHeaders, csrfGuard, apiLimiter } from './middleware/security.js';
+import { securityHeaders, PUBLIC_RESOLVER_CSP, csrfGuard, apiLimiter } from './middleware/security.js';
 import { attachUser } from './middleware/auth.js';
 import { asyncHandler } from './lib/errors.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
@@ -19,6 +19,7 @@ import { billingRouter, cryptoWebhook, razorpayWebhook, stripeWebhook } from './
 import { adminRouter } from './routes/admin.js';
 import { domainsRouter } from './routes/domains.js';
 import { rotationsRouter } from './routes/rotations.js';
+import { regionalChecksRouter } from './routes/regionalChecks.js';
 
 export function createApp() {
   const app = express();
@@ -50,6 +51,7 @@ export function createApp() {
   api.use('/files', filesRouter);
   api.use('/billing', billingRouter);
   api.use('/domains', domainsRouter);
+  api.use('/regional-checks', regionalChecksRouter);
   api.use(rotationsRouter);
   api.use('/admin', adminRouter);
   api.use(notFoundHandler);
@@ -68,6 +70,9 @@ export function createApp() {
     );
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      if (/^\/r\/[^/]+\/?$/.test(req.path)) {
+        res.setHeader('Content-Security-Policy', PUBLIC_RESOLVER_CSP);
+      }
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(indexFile);
     });

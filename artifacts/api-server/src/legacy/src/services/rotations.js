@@ -425,20 +425,27 @@ export async function runRotationMonitor({ now = Date.now() } = {}) {
   return monitorRun;
 }
 
+function getEligibleGroupAndTargets(selectGroup) {
+  const group = selectGroup();
+  if (!group || !group.enabled) return null;
+  const owner = db.prepare('SELECT plan, role, status FROM users WHERE id = ?').get(group.user_id);
+  if (!hasFailoverAccess(owner) || owner.status !== 'active' || group.last_checked_at == null) return null;
+  const checkInterval = owner.role === 'admin' ? 5 : limitsFor(owner.plan).failoverCheckIntervalMinutes;
+  if (Date.now() - Number(group.last_checked_at) > checkInterval * MINUTE * 2) return null;
+  const targets = db.prepare(`
+    SELECT * FROM rotation_targets
+    WHERE group_id = ? AND enabled = 1 AND health = 'healthy' AND telegram_unavailable = 0
+    ORDER BY priority, id
+  `).all(group.id);
+  if (!targets.length) return null;
+  return { group, targets };
+}
+
 function resolveGroup(selectGroup) {
   const resolution = db.transaction(() => {
-    const group = selectGroup();
-    if (!group || !group.enabled) return null;
-    const owner = db.prepare('SELECT plan, role, status FROM users WHERE id = ?').get(group.user_id);
-    if (!hasFailoverAccess(owner) || owner.status !== 'active' || group.last_checked_at == null) return null;
-    const checkInterval = owner.role === 'admin' ? 5 : limitsFor(owner.plan).failoverCheckIntervalMinutes;
-    if (Date.now() - Number(group.last_checked_at) > checkInterval * MINUTE * 2) return null;
-    const targets = db.prepare(`
-      SELECT * FROM rotation_targets
-      WHERE group_id = ? AND enabled = 1 AND health = 'healthy' AND telegram_unavailable = 0
-      ORDER BY priority, id
-    `).all(group.id);
-    if (!targets.length) return null;
+    const eligible = getEligibleGroupAndTargets(selectGroup);
+    if (!eligible) return null;
+    const { group, targets } = eligible;
     const index = group.strategy === 'priority'
       ? 0
       : Number(group.cursor || 0) % targets.length;
@@ -453,6 +460,23 @@ function resolveGroup(selectGroup) {
 }
 export function resolveRotationLink(slug) {
   return resolveGroup(() => db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE').get(slug));
+}
+
+export function listRotationCandidates(slug) {
+  const eligible = getEligibleGroupAndTargets(
+    () => db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE').get(slug),
+  );
+  if (!eligible) throw notFound('This failover link is unavailable because its group is disabled or has no healthy targets.');
+  const { group, targets } = eligible;
+  const start = group.strategy === 'priority' ? 0 : Number(group.cursor || 0) % targets.length;
+  const ordered = group.strategy === 'priority'
+    ? targets
+    : [...targets.slice(start), ...targets.slice(0, start)];
+  return {
+    groupName: group.name,
+    strategy: group.strategy,
+    candidates: ordered.map((target) => ({ url: target.url, label: target.label })),
+  };
 }
 
 export function resolveVerifiedEntryDomain(hostname) {

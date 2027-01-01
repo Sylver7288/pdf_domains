@@ -49,6 +49,7 @@ import {
   normalizeTargetUrl,
   resolveRotationLink,
   entryHostFromRequest,
+  listRotationCandidates,
   resolveVerifiedEntryDomain,
   startEntryDomainVerification,
   verifyEntryDomain,
@@ -69,6 +70,12 @@ rotationsRouter.get('/entry', rotationResolveLimiter, (req, res) => {
 rotationsRouter.get('/r/:slug', rotationResolveLimiter, (req, res) => {
   const { slug } = ResolveRotationLinkParams.parse({ slug: req.params.slug });
   res.json(ResolveRotationLinkResponse.parse(resolveRotationLink(slug)));
+});
+
+rotationsRouter.get('/r/:slug/candidates', rotationResolveLimiter, (req, res) => {
+  const { slug } = ResolveRotationLinkParams.parse({ slug: req.params.slug });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(listRotationCandidates(slug));
 });
 
 const manage = express.Router();

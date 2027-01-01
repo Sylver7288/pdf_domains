@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, CircleAlert, Clock3,
-  Copy, ExternalLink, Globe2, Link2, LoaderCircle, Plus, RefreshCw, RotateCcw, Send, ShieldCheck,
+  Copy, ExternalLink, Globe2, Link2, LoaderCircle, Plus, RefreshCw, RotateCcw, Send, ShieldAlert, ShieldCheck,
   SlidersHorizontal, Trash2, X,
 } from 'lucide-react';
 import {
@@ -18,6 +18,7 @@ import { useTitle } from '../../components/layouts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/AppContext.jsx';
 import { Alert, ConfirmDialog, Empty, Field, PageHead, PageLoader } from '../../components/ui.jsx';
+import { post } from '../../lib/api.js';
 import './domain-failover.css';
 import EntryDomainCard from './EntryDomainCard.jsx';
 
@@ -40,7 +41,7 @@ const MONITORING_COUNTRIES = [
 const COUNTRY_CODES = MONITORING_COUNTRIES.map((c) => c.code);
 const countryNames = (codes) => (codes || []).map((code) => MONITORING_COUNTRIES.find((c) => c.code === code)?.name || code);
 const COUNTRY_REQUIRED_MESSAGE = 'Select at least one monitoring country (India, Indonesia, Vietnam or Malaysia) to save this group.';
-const REGIONAL_NOT_CONNECTED = 'Country selection is saved, but regional block detection is not connected yet. Current checks only measure whether destination servers respond; they do not test access from the selected countries or ISPs.';
+const REGIONAL_NOT_CONNECTED = 'Indonesia checks are available via Komdigi TrustPositif, Indonesian DNS, optional HTTP proxy, and check-host.net ID nodes (plus live browser probing on /r/ links). Regional block detection for India, Vietnam, and Malaysia is not connected yet.';
 
 function CountryPicker({ idPrefix, value, onChange, invalid }) {
   const toggle = (code) => onChange(value.includes(code) ? value.filter((c) => c !== code) : COUNTRY_CODES.filter((c) => c === code || value.includes(c)));
@@ -181,9 +182,9 @@ function FailoverOverviewContent() {
   if (loading) return <div className="page"><div className="failover-skeleton"><div /><div /><div /></div></div>;
   return <div className="page failover-page">
     <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><span>Failover</span></div>
-    <PageHead title="Domain failover" subtitle="Keep important links reachable. Route visitors to a healthy destination when another one is unavailable." actions={<><Link to="/domains/failover/telegram" className="btn btn-secondary" data-testid="link-telegram-reports"><Send size={16} /> Telegram reports</Link><button type="button" className="btn btn-primary" disabled={groupLimitReached} title={groupLimitReached ? `Your plan allows up to ${maxGroups} failover group${maxGroups === 1 ? '' : 's'}.` : undefined} onClick={() => setShowCreate(true)}><Plus size={17} /> Create failover group</button></>} />
+    <PageHead title="Domain failover" subtitle="Keep important links reachable. Route visitors to a healthy destination when another one is unavailable." actions={<><Link to="/domains/failover/indonesia" className="btn btn-secondary" data-testid="link-indonesia-checker"><Globe2 size={16} /> Indonesia checker</Link><Link to="/domains/failover/telegram" className="btn btn-secondary" data-testid="link-telegram-reports"><Send size={16} /> Telegram reports</Link><button type="button" className="btn btn-primary" disabled={groupLimitReached} title={groupLimitReached ? `Your plan allows up to ${maxGroups} failover group${maxGroups === 1 ? '' : 's'}.` : undefined} onClick={() => setShowCreate(true)}><Plus size={17} /> Create failover group</button></>} />
     <div className="failover-healthline"><span className={`health-indicator ${healthQuery.isError ? 'is-down' : healthQuery.data ? 'is-up' : ''}`} /><span>{healthQuery.isLoading ? 'Checking service status…' : healthQuery.isError ? 'Service status unavailable' : 'Failover service operational'}</span><span className="healthline-divider" />Independent of domain expiry monitoring</div>
-    <p className="failover-reachability-notice small" data-testid="text-reachability-notice"><CircleAlert size={14} /> Health checks measure server availability only. “Healthy” means a destination server responded — not that it is accessible in your selected countries. Regional block detection is not connected.</p>
+    <p className="failover-reachability-notice small" data-testid="text-reachability-notice"><CircleAlert size={14} /> Default health checks measure server availability only. Use the Indonesia checker (or “Check from Indonesia” inside a group) for Indonesian ISP/DNS visibility; IN, VN, and MY regional detection are not connected yet.</p>
     {error && <Alert kind="danger" action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => { summaryQuery.refetch(); groupsQuery.refetch(); }}>Try again</button>}>{errorMessage(error, 'Failover data could not be loaded.')}</Alert>}
     {groupLimitReached && <p className="muted small">Your plan allows up to {maxGroups} failover group{maxGroups === 1 ? '' : 's'}. Delete an existing group or upgrade your plan to add another.</p>}
     {!error && summary && <div className="failover-metrics" aria-label="Failover summary">
@@ -295,6 +296,7 @@ function FailoverGroupDetailContent() {
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
   const [targetFormError, setTargetFormError] = useState('');
   const [newTarget, setNewTarget] = useState({ url: '', label: '', priority: '1' });
+  const [idProbe, setIdProbe] = useState({ running: false, data: null, error: '', holdingTargetId: null });
   const detail = detailQuery.data;
   const group = detail?.group;
   const maxTargets = user?.role === 'admin' ? 20 : (limits?.maxFailoverTargets ?? 2);
@@ -311,6 +313,45 @@ function FailoverGroupDetailContent() {
   ]);
   const toggleGroup = () => updateGroup.mutate({ groupId, data: { enabled: !group.enabled } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`Group ${group.enabled ? 'paused' : 'enabled'}.`); }, onError: (err) => toast.error(errorMessage(err, 'Could not update group.')) });
   const runCheck = () => check.mutate({ groupId }, { onSuccess: async (result) => { await invalidateDetail(); toast.success(`Checked ${result.checkedCount} destination server${result.checkedCount === 1 ? '' : 's'}; ${result.healthyCount} responding.`); }, onError: (err) => toast.error(errorMessage(err, 'Health check failed.')) });
+  const runIndonesiaGroupCheck = async () => {
+    setIdProbe((prev) => ({ ...prev, running: true, error: '' }));
+    try {
+      const data = await post(`/regional-checks/indonesia/group/${groupId}`);
+      setIdProbe({ running: false, data, error: '', holdingTargetId: null });
+      const blockedCount = data.results.filter((r) => r.regionalStatus === 'likely_blocked').length;
+      if (blockedCount > 0) {
+        toast.info(`Indonesia probe found ${blockedCount} destination${blockedCount === 1 ? '' : 's'} likely blocked.`);
+      } else {
+        toast.success('Indonesia node probe complete.');
+      }
+    } catch (err) {
+      setIdProbe((prev) => ({ ...prev, running: false, error: err?.message || 'Could not run Indonesian node check.' }));
+    }
+  };
+  const holdBlockedTarget = async (item) => {
+    let host = '';
+    try { host = new URL(item.url).hostname; } catch { return; }
+    setIdProbe((prev) => ({ ...prev, holdingTargetId: item.targetId }));
+    try {
+      await post('/regional-checks/indonesia/mark-blocked', {
+        domains: [host],
+        reason: `0/${item.idNodesResponded} Indonesian check-host.net nodes reached this target`,
+      });
+      await invalidateDetail();
+      setIdProbe((prev) => ({
+        ...prev,
+        holdingTargetId: null,
+        data: prev.data ? {
+          ...prev.data,
+          results: prev.data.results.map((r) => r.targetId === item.targetId ? { ...r, heldUnavailable: true } : r),
+        } : null,
+      }));
+      toast.success(`${item.label} placed on hold and traffic rotated.`);
+    } catch (err) {
+      setIdProbe((prev) => ({ ...prev, holdingTargetId: null }));
+      toast.error(err?.message || 'Could not hold target.');
+    }
+  };
   const add = (e) => {
     e.preventDefault();
     setTargetFormError('');
@@ -371,7 +412,7 @@ function FailoverGroupDetailContent() {
         <section className="card failover-share-card"><span className="failover-kicker">Public failover link</span><h3>Share this route</h3><p>Visitors are sent to an enabled destination that has passed its latest health check and is not held by a Telegram report. If none qualify, the link fails closed.</p><div className="failover-copy-field"><Link2 size={15} /><input readOnly value={publicHref} aria-label="Public failover link" /><button type="button" onClick={copyLink} aria-label="Copy public link"><Copy size={15} /></button></div><a href={publicHref} target="_blank" rel="noreferrer" className="failover-open-link">Open public link <ExternalLink size={13} /></a></section>
         <section className="card failover-check-card"><div className="card-head"><h3>Recent server availability checks</h3><span className="check-count">{latestChecks.length}</span></div><p className="failover-reachability-notice small"><CircleAlert size={14} /> These checks test whether each server responds. They do not test access from selected countries or ISPs.</p>{checksQuery.isError && <div className="failover-inline-error">Couldn’t load check history. <button type="button" onClick={() => checksQuery.refetch()}>Retry</button></div>}{checksQuery.isLoading ? <div className="failover-check-loading"><div /><div /><div /></div> : latestChecks.length ? <div className="failover-check-list">{latestChecks.slice(0, 8).map((item) => <div className="failover-check-entry" key={item.id}><span className={`check-dot check-${item.health}`} /><div className="check-entry-main"><strong>{item.targetUrl}</strong><span>{ago(item.checkedAt)}{item.httpStatus ? ` · HTTP ${item.httpStatus}` : ''}{item.responseTimeMs != null ? ` · ${item.responseTimeMs} ms` : ''}</span>{item.error && <small>{item.error}</small>}</div><span className={`check-health-label check-${item.health}`}>{item.health}</span></div>)}</div> : <div className="failover-check-empty"><Activity size={18} /><span>No server availability checks yet</span><small>Run a check to see whether destination servers respond.</small></div>}</section>
         <button type="button" className="failover-delete-group" onClick={() => setConfirmDeleteGroup(true)}><Trash2 size={15} /> Delete this group</button>
-        <section className="card failover-share-card" data-testid="card-monitoring-countries"><span className="failover-kicker">Monitoring countries</span><h3>Saved, detection not connected</h3><div className="failover-copy-field"><Globe2 size={15} /><span data-testid="text-monitoring-countries">{group.monitoringCountries?.length ? countryNames(group.monitoringCountries).join(', ') : 'No countries selected'}</span></div><p className="muted small">{REGIONAL_NOT_CONNECTED}{!group.monitoringCountries?.length && ' Open Settings to choose at least one country.'}</p></section>
+        <section className="card failover-share-card" data-testid="card-monitoring-countries"><span className="failover-kicker">Monitoring countries</span><h3>Regional checks</h3><div className="failover-copy-field"><Globe2 size={15} /><span data-testid="text-monitoring-countries">{group.monitoringCountries?.length ? countryNames(group.monitoringCountries).join(', ') : 'No countries selected'}</span></div><p className="muted small">{REGIONAL_NOT_CONNECTED}{!group.monitoringCountries?.length && ' Open Settings to choose at least one country.'}</p><div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}><button type="button" className="btn btn-secondary btn-sm" onClick={runIndonesiaGroupCheck} disabled={idProbe.running} data-testid="button-check-indonesia-group">{idProbe.running ? <LoaderCircle size={14} className="failover-rotate" /> : <Globe2 size={14} />}{idProbe.running ? 'Checking ID nodes…' : 'Check from Indonesia'}</button><Link to="/domains/failover/indonesia" className="btn btn-ghost btn-sm">Bulk checker</Link></div>{idProbe.error && <div className="failover-form-error mt-2" role="alert"><CircleAlert size={14} />{idProbe.error}</div>}{idProbe.data && <div className="id-group-probe-list" data-testid="id-group-probe-results">{idProbe.data.results.map((item) => { const labelMap = { reachable: 'Reachable', likely_blocked: 'Likely blocked', unreachable: 'Unreachable', inconclusive: 'Inconclusive' }; const times = item.nodes.filter((n) => n.responseTimeMs != null).map((n) => `${n.node.split('.')[0]}: ${n.ok ? `${n.responseTimeMs}ms` : 'fail'}`); return <div className="id-group-probe-row" key={item.targetId}><div className="id-group-probe-top"><strong>{item.label}</strong><span className={`id-status-pill status-${item.regionalStatus}`}>{labelMap[item.regionalStatus] || item.regionalStatus}</span></div><div className="muted small">{item.idNodesResponded > 0 ? `${item.idNodesUp}/${item.idNodesResponded} ID node(s) up` : 'No ID nodes responded'}{times.length ? ` · ${times.join(', ')}` : ''}{item.error ? ` · ${item.error}` : ''}</div>{item.regionalStatus === 'likely_blocked' && !item.heldUnavailable && <button type="button" className="btn btn-secondary btn-sm mt-1" style={{ width: 'fit-content' }} disabled={idProbe.holdingTargetId === item.targetId} onClick={() => holdBlockedTarget(item)}><ShieldAlert size={13} /> Hold &amp; rotate</button>}{item.heldUnavailable && <span className="small muted">Currently held out of routing.</span>}</div>; })}</div>}</section>
         <EntryDomainCard group={group} />
       </aside>
     </div>
@@ -384,25 +425,193 @@ function FailoverGroupDetailContent() {
   </div>;
 }
 
+function toSafeHttpUrl(raw) {
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+async function probeMirrorFromBrowser(url, timeoutMs = 3500) {
+  let origin = '';
+  try { origin = new URL(url).origin; } catch { return false; }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    await fetch(`${origin}/favicon.ico?_r=${Date.now()}`, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return true;
+  } catch {
+    // Fallback image probe when fetch is blocked by a browser extension or policy
+    return await new Promise((resolve) => {
+      const img = new Image();
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(imgTimer);
+        img.onload = null;
+        img.onerror = null;
+        resolve(ok);
+      };
+      const imgTimer = setTimeout(() => finish(false), timeoutMs);
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
+      img.src = `${origin}/favicon.ico?_i=${Date.now()}`;
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function PublicFailoverResolver() {
   const { slug = '' } = useParams();
   const safeSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
-  const resolutionQuery = useResolveRotationLink(slug, { query: { enabled: safeSlug, queryKey: getResolveRotationLinkQueryKey(slug), retry: false } });
-  const destination = resolutionQuery.data?.destinationUrl;
-  const safeDestination = useMemo(() => {
-    if (!destination) return '';
-    try {
-      const parsed = new URL(destination);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
-    } catch { return ''; }
-  }, [destination]);
-  useTitle(resolutionQuery.data ? `Redirecting · ${resolutionQuery.data.groupName}` : 'Opening failover link');
+  const [probeState, setProbeState] = useState({
+    status: safeSlug ? 'loading' : 'unavailable',
+    groupName: '',
+    candidates: [],
+    selectedUrl: '',
+    useLegacyFallback: false,
+  });
+
   useEffect(() => {
-    if (safeDestination) window.location.assign(safeDestination);
-  }, [safeDestination]);
-  if (safeDestination) {
-    return <main className="failover-resolver"><div className="resolver-card"><span className="resolver-mark"><Check size={22} /></span><span className="failover-kicker">Route resolved</span><h1>Taking you to a healthy destination</h1><p>Opening <strong>{resolutionQuery.data.groupName}</strong>…</p><a href={safeDestination}>Continue if you are not redirected <ExternalLink size={14} /></a></div></main>;
+    if (!safeSlug) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/r/${encodeURIComponent(slug)}/candidates`, { cache: 'no-store' });
+        if (cancelled) return;
+        if (res.status === 404) {
+          setProbeState({ status: 'unavailable', groupName: '', candidates: [], selectedUrl: '', useLegacyFallback: false });
+          return;
+        }
+        if (!res.ok) {
+          setProbeState((prev) => ({ ...prev, status: 'legacy', useLegacyFallback: true }));
+          return;
+        }
+        const data = await res.json();
+        const safeCandidates = (Array.isArray(data?.candidates) ? data.candidates : [])
+          .map((item) => ({ url: toSafeHttpUrl(item?.url), label: String(item?.label || '') }))
+          .filter((item) => Boolean(item.url));
+        if (!safeCandidates.length) {
+          setProbeState({ status: 'unavailable', groupName: data?.groupName || '', candidates: [], selectedUrl: '', useLegacyFallback: false });
+          return;
+        }
+        setProbeState({
+          status: 'probing',
+          groupName: data?.groupName || '',
+          candidates: safeCandidates,
+          selectedUrl: '',
+          useLegacyFallback: false,
+        });
+        for (const candidate of safeCandidates) {
+          const ok = await probeMirrorFromBrowser(candidate.url, 3500);
+          if (cancelled) return;
+          if (ok) {
+            setProbeState((prev) => ({ ...prev, status: 'redirecting', selectedUrl: candidate.url }));
+            window.location.replace(candidate.url);
+            return;
+          }
+        }
+        setProbeState((prev) => ({ ...prev, status: 'manual' }));
+      } catch {
+        if (!cancelled) {
+          setProbeState((prev) => ({ ...prev, status: 'legacy', useLegacyFallback: true }));
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [slug, safeSlug]);
+
+  const resolutionQuery = useResolveRotationLink(slug, {
+    query: {
+      enabled: safeSlug && probeState.useLegacyFallback,
+      queryKey: getResolveRotationLinkQueryKey(slug),
+      retry: false,
+    },
+  });
+  const legacyDestination = toSafeHttpUrl(resolutionQuery.data?.destinationUrl);
+  useEffect(() => {
+    if (probeState.useLegacyFallback && legacyDestination) {
+      window.location.assign(legacyDestination);
+    }
+  }, [probeState.useLegacyFallback, legacyDestination]);
+
+  const activeName = probeState.groupName || resolutionQuery.data?.groupName || '';
+  useTitle(activeName ? `Redirecting · ${activeName}` : 'Opening failover link');
+
+  if (probeState.status === 'redirecting' && probeState.selectedUrl) {
+    return (
+      <main className="failover-resolver">
+        <div className="resolver-card">
+          <span className="resolver-mark"><Check size={22} /></span>
+          <span className="failover-kicker">Route verified from your network</span>
+          <h1>Taking you to a healthy destination</h1>
+          <p>Opening <strong>{activeName}</strong>…</p>
+          <a href={probeState.selectedUrl}>Continue if you are not redirected <ExternalLink size={14} /></a>
+        </div>
+      </main>
+    );
   }
-  const failed = !safeSlug || resolutionQuery.isError || (!resolutionQuery.isLoading && resolutionQuery.data && !safeDestination);
-  return <main className="failover-resolver"><div className="resolver-card"><span className={`resolver-mark ${failed ? 'resolver-failed' : ''}`}>{failed ? <CircleAlert size={22} /> : <LoaderCircle size={22} className="failover-rotate" />}</span><span className="failover-kicker">PDF Genius AI · failover</span><h1>{failed ? 'This link is unavailable' : 'Finding a healthy destination'}</h1><p>{failed ? 'This route may be disabled, missing, or have no healthy destinations right now.' : 'Checking the route and selecting an available destination.'}</p>{failed && <Link to="/" className="btn btn-secondary mt-2">Back to PDF Genius AI</Link>}</div></main>;
+
+  if (probeState.status === 'manual' && probeState.candidates.length > 0) {
+    return (
+      <main className="failover-resolver">
+        <div className="resolver-card">
+          <span className="resolver-mark"><Globe2 size={22} /></span>
+          <span className="failover-kicker">Manual selection</span>
+          <h1>Choose an available link</h1>
+          <p>Automatic network checks did not receive a reply. Try opening one of the healthy destinations for <strong>{activeName}</strong> directly:</p>
+          <div className="resolver-fallback-list">
+            {probeState.candidates.map((candidate) => (
+              <a key={candidate.url} href={candidate.url} className="resolver-fallback-link">
+                <span>{candidate.label || 'Open destination'}</span>
+                <small>{candidate.url.replace(/^https?:\/\//i, '')}</small>
+                <ExternalLink size={14} />
+              </a>
+            ))}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (probeState.useLegacyFallback && legacyDestination) {
+    return (
+      <main className="failover-resolver">
+        <div className="resolver-card">
+          <span className="resolver-mark"><Check size={22} /></span>
+          <span className="failover-kicker">Route resolved</span>
+          <h1>Taking you to a healthy destination</h1>
+          <p>Opening <strong>{activeName}</strong>…</p>
+          <a href={legacyDestination}>Continue if you are not redirected <ExternalLink size={14} /></a>
+        </div>
+      </main>
+    );
+  }
+
+  const failed = !safeSlug
+    || probeState.status === 'unavailable'
+    || (probeState.useLegacyFallback && (resolutionQuery.isError || (!resolutionQuery.isLoading && resolutionQuery.data && !legacyDestination)));
+
+  return (
+    <main className="failover-resolver">
+      <div className="resolver-card">
+        <span className={`resolver-mark ${failed ? 'resolver-failed' : ''}`}>
+          {failed ? <CircleAlert size={22} /> : <LoaderCircle size={22} className="failover-rotate" />}
+        </span>
+        <span className="failover-kicker">PDF Genius AI · failover</span>
+        <h1>{failed ? 'This link is unavailable' : probeState.status === 'probing' ? 'Testing destinations from your network' : 'Finding a healthy destination'}</h1>
+        <p>{failed ? 'This route may be disabled, missing, or have no healthy destinations right now.' : probeState.status === 'probing' ? `Picking the first reachable destination for ${activeName || 'this route'} directly from your connection.` : 'Checking the route and selecting an available destination.'}</p>
+        {failed && <Link to="/" className="btn btn-secondary mt-2">Back to PDF Genius AI</Link>}
+      </div>
+    </main>
+  );
 }
