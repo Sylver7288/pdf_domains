@@ -302,6 +302,8 @@ function FailoverGroupDetailContent() {
   const [deepChecking, setDeepChecking] = useState(false);
   const [idProbe, setIdProbe] = useState({ running: false, data: null, error: '', holdingTargetId: null });
   const [targetStats, setTargetStats] = useState({});
+  const detail = detailQuery.data;
+  const group = detail?.group;
   useEffect(() => {
     if (!validId) return;
     let cancelled = false;
@@ -309,9 +311,7 @@ function FailoverGroupDetailContent() {
       .then((res) => { if (!cancelled && res?.stats) setTargetStats(res.stats); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [validId, groupId, detail?.group?.lastCheckedAt]);
-  const detail = detailQuery.data;
-  const group = detail?.group;
+  }, [validId, groupId, group?.lastCheckedAt]);
   const maxTargets = user?.role === 'admin' ? 20 : (limits?.maxFailoverTargets ?? 2);
   const checkIntervalMinutes = user?.role === 'admin' ? 5 : (limits?.failoverCheckIntervalMinutes ?? 15);
   useTitle(group ? `${group.name} failover` : 'Failover group');
