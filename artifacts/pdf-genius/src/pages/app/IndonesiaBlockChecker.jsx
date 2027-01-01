@@ -118,6 +118,7 @@ export default function IndonesiaBlockChecker() {
       });
       setReport(data);
       setFilter('all');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       if (data.summary.blocked > 0) {
         toast.info(`Check complete: ${data.summary.blocked} blocked, ${data.summary.clean} clean.`);
       } else {
@@ -193,104 +194,8 @@ export default function IndonesiaBlockChecker() {
         }
       />
 
-      <section className="card card-pad id-checker-form-card">
-        <form className="failover-form" onSubmit={runCheck}>
-          <div className="row row-between" style={{ gap: 8, flexWrap: 'wrap', marginBottom: -8 }}>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={loadingSaved || running}
-                onClick={() => loadSavedDomains('failover')}
-                data-testid="button-load-failover-domains"
-              >
-                {loadingSaved ? <LoaderCircle size={14} className="failover-rotate" /> : <Globe2 size={14} />}
-                Load failover domains
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={loadingSaved || running}
-                onClick={() => loadSavedDomains('all')}
-                data-testid="button-load-all-domains"
-              >
-                Load all saved domains
-              </button>
-            </div>
-            {domainsInput.trim() && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={running}
-                onClick={() => setDomainsInput('')}
-              >
-                Clear list
-              </button>
-            )}
-          </div>
-
-          <Field
-            label="Domains or URLs (up to 200)"
-            htmlFor="id-domains-input"
-            help="Paste one domain per line, or separate by spaces or commas. Protocols, paths, and www. are normalized automatically."
-          >
-            <textarea
-              id="id-domains-input"
-              className="input id-domains-textarea"
-              rows={6}
-              maxLength={20000}
-              placeholder={'example.com\nhttps://mirror-1.example.com/landing\nmirror-2.example.com'}
-              value={domainsInput}
-              onChange={(e) => setDomainsInput(e.target.value)}
-            />
-          </Field>
-
-          <div className="id-checker-options">
-            <Field
-              label="Indonesian HTTP proxy (optional)"
-              htmlFor="id-proxy-input"
-              help="Format: http://user:pass@ip:port or ip:port. Private/reserved IPs are rejected."
-            >
-              <input
-                id="id-proxy-input"
-                className="input"
-                type="text"
-                maxLength={300}
-                placeholder="http://user:pass@proxy.example.com:8080"
-                value={proxy}
-                onChange={(e) => setProxy(e.target.value)}
-              />
-            </Field>
-
-            <label className="id-checkhost-toggle">
-              <input
-                type="checkbox"
-                checked={useCheckHost}
-                onChange={(e) => setUseCheckHost(e.target.checked)}
-              />
-              <span>
-                <strong>Probe via check-host.net Indonesian nodes</strong>
-                <small>Runs on the first 5 domains to stay within public rate limits.</small>
-              </span>
-            </label>
-          </div>
-
-          {error && <Alert kind="danger">{error}</Alert>}
-
-          <div className="row row-between">
-            <span className="muted small">
-              Results show which sources actually responded. CAPTCHAs or WAF challenges are never bypassed.
-            </span>
-            <button type="submit" className="btn btn-primary" disabled={running}>
-              {running ? <LoaderCircle size={16} className="failover-rotate" /> : <Globe2 size={16} />}
-              {running ? 'Checking…' : 'Run Indonesia check'}
-            </button>
-          </div>
-        </form>
-      </section>
-
       {report && (
-        <>
+        <div className="id-results-top" style={{ marginBottom: 16 }}>
           <section className="card card-pad id-sources-card" data-testid="id-sources-status">
             <div className="id-sources-head">
               <span className="failover-kicker">Source status</span>
@@ -427,8 +332,104 @@ export default function IndonesiaBlockChecker() {
               </table>
             </div>
           </section>
-        </>
+        </div>
       )}
+
+      <section className="card card-pad id-checker-form-card">
+        <form className="failover-form" onSubmit={runCheck}>
+          <div className="row row-between" style={{ gap: 8, flexWrap: 'wrap', marginBottom: -8 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loadingSaved || running}
+                onClick={() => loadSavedDomains('failover')}
+                data-testid="button-load-failover-domains"
+              >
+                {loadingSaved ? <LoaderCircle size={14} className="failover-rotate" /> : <Globe2 size={14} />}
+                Load failover domains
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loadingSaved || running}
+                onClick={() => loadSavedDomains('all')}
+                data-testid="button-load-all-domains"
+              >
+                Load all saved domains
+              </button>
+            </div>
+            {domainsInput.trim() && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={running}
+                onClick={() => setDomainsInput('')}
+              >
+                Clear list
+              </button>
+            )}
+          </div>
+
+          <Field
+            label="Domains or URLs (up to 200)"
+            htmlFor="id-domains-input"
+            help="Paste one domain per line, or separate by spaces or commas. Protocols, paths, and www. are normalized automatically."
+          >
+            <textarea
+              id="id-domains-input"
+              className="input id-domains-textarea"
+              rows={6}
+              maxLength={20000}
+              placeholder={'example.com\nhttps://mirror-1.example.com/landing\nmirror-2.example.com'}
+              value={domainsInput}
+              onChange={(e) => setDomainsInput(e.target.value)}
+            />
+          </Field>
+
+          <div className="id-checker-options">
+            <Field
+              label="Indonesian HTTP proxy (optional)"
+              htmlFor="id-proxy-input"
+              help="Format: http://user:pass@ip:port or ip:port. Private/reserved IPs are rejected."
+            >
+              <input
+                id="id-proxy-input"
+                className="input"
+                type="text"
+                maxLength={300}
+                placeholder="http://user:pass@proxy.example.com:8080"
+                value={proxy}
+                onChange={(e) => setProxy(e.target.value)}
+              />
+            </Field>
+
+            <label className="id-checkhost-toggle">
+              <input
+                type="checkbox"
+                checked={useCheckHost}
+                onChange={(e) => setUseCheckHost(e.target.checked)}
+              />
+              <span>
+                <strong>Probe via check-host.net Indonesian nodes</strong>
+                <small>Runs on the first 5 domains to stay within public rate limits.</small>
+              </span>
+            </label>
+          </div>
+
+          {error && <Alert kind="danger">{error}</Alert>}
+
+          <div className="row row-between">
+            <span className="muted small">
+              Results show which sources actually responded. CAPTCHAs or WAF challenges are never bypassed.
+            </span>
+            <button type="submit" className="btn btn-primary" disabled={running}>
+              {running ? <LoaderCircle size={16} className="failover-rotate" /> : <Globe2 size={16} />}
+              {running ? 'Checking…' : 'Run Indonesia check'}
+            </button>
+          </div>
+        </form>
+      </section>
 
       <ConfirmDialog
         open={confirmMark}
