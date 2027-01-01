@@ -225,11 +225,24 @@ export default function IndonesiaBlockChecker() {
           </section>
 
           <div className="failover-metrics id-summary-metrics" aria-label="Check summary">
-            <div className="failover-metric"><span>Total checked</span><strong>{report.summary.total}</strong></div>
-            <div className="failover-metric metric-good"><span>Clean</span><strong>{report.summary.clean}</strong></div>
-            <div className={`failover-metric ${report.summary.blocked ? 'metric-danger' : ''}`}><span>Blocked</span><strong>{report.summary.blocked}</strong></div>
-            <div className={`failover-metric ${report.summary.down ? 'metric-warn' : ''}`}><span>Down / Expired</span><strong>{report.summary.down}</strong></div>
-            <div className="failover-metric"><span>Inconclusive</span><strong>{report.summary.inconclusive}</strong></div>
+            {[
+              { id: 'all', label: 'Total checked', value: report.summary.total, tone: '' },
+              { id: 'clean', label: 'Clean', value: report.summary.clean, tone: 'metric-good' },
+              { id: 'blocked', label: 'Blocked', value: report.summary.blocked, tone: report.summary.blocked ? 'metric-danger' : '' },
+              { id: 'down', label: 'Down / Expired', value: report.summary.down, tone: report.summary.down ? 'metric-warn' : '' },
+              { id: 'inconclusive', label: 'Inconclusive', value: report.summary.inconclusive, tone: '' },
+            ].map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                className={`failover-metric id-metric-btn ${card.tone} ${filter === card.id ? 'is-active' : ''}`}
+                aria-pressed={filter === card.id}
+                onClick={() => setFilter(card.id)}
+              >
+                <span>{card.label}</span>
+                <strong>{card.value}</strong>
+              </button>
+            ))}
           </div>
 
           <section className="card failover-section">

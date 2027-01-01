@@ -259,6 +259,16 @@
 .id-source-chip span { color: var(--text-3); }
 .id-source-chip.is-reachable span { color: var(--text-2); }
 .id-summary-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.id-metric-btn {
+  width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease;
+}
+.id-metric-btn:hover { border-color: var(--brand); transform: translateY(-1px); }
+.id-metric-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.id-metric-btn.is-active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand-soft), var(--shadow-sm);
+}
 .failover-metric.metric-danger strong { color: var(--danger); }
 .id-results-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
 .id-filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
