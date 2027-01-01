@@ -372,8 +372,8 @@ test('GET /api/r/:slug/candidates is fail-closed, preserves cursor, and PUBLIC_R
   assert.equal(cand1.body.groupName, 'Group cand-slug');
   assert.equal(cand1.body.strategy, 'round_robin');
   assert.deepEqual(cand1.body.candidates, [
-    { url: 'https://m2.example/', label: 'M2' },
-    { url: 'https://m1.example/', label: 'M1' },
+    { url: 'https://m2.example/', baseUrl: 'https://m2.example/', label: 'M2' },
+    { url: 'https://m1.example/', baseUrl: 'https://m1.example/', label: 'M1' },
   ]);
   const cursorAfter = db.prepare('SELECT cursor FROM rotation_groups WHERE id = ?').get(detail.group.id).cursor;
   assert.equal(cursorAfter, 1);

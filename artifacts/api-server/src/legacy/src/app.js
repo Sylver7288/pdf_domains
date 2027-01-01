@@ -3,7 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { config } from './config.js';
-import { securityHeaders, PUBLIC_RESOLVER_CSP, csrfGuard, apiLimiter } from './middleware/security.js';
+import { securityHeaders, PUBLIC_RESOLVER_CSP, csrfGuard, apiLimiter, rotationResolveLimiter } from './middleware/security.js';
 import { attachUser } from './middleware/auth.js';
 import { asyncHandler } from './lib/errors.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
@@ -20,6 +20,8 @@ import { adminRouter } from './routes/admin.js';
 import { domainsRouter } from './routes/domains.js';
 import { rotationsRouter } from './routes/rotations.js';
 import { regionalChecksRouter } from './routes/regionalChecks.js';
+import { failoverExtrasRouter } from './routes/failoverExtras.js';
+import { recordVisitorBeacon } from './services/fallbackAndTelemetry.js';
 import { handleTelegramWebhookUpdate, verifyWebhookSecret } from './services/telegramReports.js';
 
 export function createApp() {
@@ -36,7 +38,21 @@ export function createApp() {
   app.post('/api/billing/crypto/webhook', express.raw({ type: 'application/json', limit: '1mb' }), asyncHandler(cryptoWebhook));
 
   app.use(express.json({ limit: '100kb' }));
+  app.use(express.text({ type: 'text/plain', limit: '8kb' }));
   app.use(cookieParser());
+
+  // Public visitor beacon endpoint (navigator.sendBeacon cannot attach CSRF headers).
+  app.post('/api/r/:slug/beacon', rotationResolveLimiter, (req, res) => {
+    const slug = String(req.params.slug || '');
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(slug)) return res.status(400).end();
+    let payload = req.body;
+    if (typeof payload === 'string') {
+      try { payload = JSON.parse(payload); } catch { payload = null; }
+    }
+    if (!payload || typeof payload !== 'object') return res.status(400).end();
+    recordVisitorBeacon(slug, payload);
+    res.status(204).end();
+  });
 
   // Instant Telegram webhook receiver (authenticated by X-Telegram-Bot-Api-Secret-Token, before CSRF guard).
   app.post('/api/telegram-reports/webhook/:userId', (req, res) => {
@@ -67,6 +83,7 @@ export function createApp() {
   api.use('/billing', billingRouter);
   api.use('/domains', domainsRouter);
   api.use('/regional-checks', regionalChecksRouter);
+  api.use('/failover-extras', failoverExtrasRouter);
   api.use(rotationsRouter);
   api.use('/admin', adminRouter);
   api.use(notFoundHandler);
@@ -85,7 +102,7 @@ export function createApp() {
     );
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-      if (/^\/r\/[^/]+\/?$/.test(req.path)) {
+      if (/^\/r\/[^/]+(?:\/.*)?$/.test(req.path)) {
         res.setHeader('Content-Security-Policy', PUBLIC_RESOLVER_CSP);
       }
       res.setHeader('Cache-Control', 'no-cache');

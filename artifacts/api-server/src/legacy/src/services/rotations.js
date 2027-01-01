@@ -11,6 +11,7 @@ import { getAlertSettings } from './domains.js';
 import { sendMail } from './mailer.js';
 import { escapeTelegram, sendTelegram } from './telegram.js';
 import { classifyHttpResponse, classifyTransportError, dohLookupCheck } from './healthClassifier.js';
+import { appendForwardedPathAndQuery, listHealthyFallbackPool } from './fallbackAndTelemetry.js';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors.js';
 
 export function assertFailoverAccess(user) {
@@ -223,7 +224,7 @@ async function runSingleCheck(urlValue, { deepCheck = false, fetchImpl = globalT
   }
 }
 
-async function checkTarget(urlValue, { retry = false, deepCheck = false, fetchImpl = globalThis.fetch } = {}) {
+export async function checkTarget(urlValue, { retry = false, deepCheck = false, fetchImpl = globalThis.fetch } = {}) {
   const first = await runSingleCheck(urlValue, { deepCheck, fetchImpl });
   if (!retry || first.health === 'healthy') return first;
   await new Promise((resolve) => setTimeout(resolve, 800));
@@ -516,53 +517,78 @@ function getEligibleGroupAndTargets(selectGroup) {
     WHERE group_id = ? AND enabled = 1 AND health = 'healthy' AND telegram_unavailable = 0
     ORDER BY priority, id
   `).all(group.id);
-  if (!targets.length) return null;
-  return { group, targets };
+  const seen = new Set(targets.map((t) => t.url));
+  const fallbacks = listHealthyFallbackPool(group.user_id)
+    .filter((f) => !seen.has(f.url))
+    .map((f) => ({ id: null, url: f.url, label: f.label, isFallback: true }));
+  if (!targets.length && !fallbacks.length) return null;
+  return { group, targets, fallbacks };
 }
 
-function resolveGroup(selectGroup) {
+function resolveGroup(selectGroup, forward = null) {
   const resolution = db.transaction(() => {
     const eligible = getEligibleGroupAndTargets(selectGroup);
     if (!eligible) return null;
-    const { group, targets } = eligible;
-    const index = group.strategy === 'priority'
-      ? 0
-      : Number(group.cursor || 0) % targets.length;
-    const target = targets[index];
-    const nextCursor = group.strategy === 'priority' ? Number(group.cursor || 0) : (index + 1) % targets.length;
-    db.prepare('UPDATE rotation_groups SET cursor = ?, active_target_id = ?, updated_at = ? WHERE id = ?')
-      .run(nextCursor, target.id, Date.now(), group.id);
-    return { groupName: group.name, destinationUrl: target.url };
+    const { group, targets, fallbacks } = eligible;
+    let destinationUrl;
+    if (targets.length) {
+      const index = group.strategy === 'priority'
+        ? 0
+        : Number(group.cursor || 0) % targets.length;
+      const target = targets[index];
+      const nextCursor = group.strategy === 'priority' ? Number(group.cursor || 0) : (index + 1) % targets.length;
+      db.prepare('UPDATE rotation_groups SET cursor = ?, active_target_id = ?, updated_at = ? WHERE id = ?')
+        .run(nextCursor, target.id, Date.now(), group.id);
+      destinationUrl = target.url;
+    } else {
+      destinationUrl = fallbacks[0].url;
+    }
+    if (forward && (forward.subPath || (forward.query && Object.keys(forward.query).length))) {
+      destinationUrl = appendForwardedPathAndQuery(destinationUrl, forward);
+    }
+    return { groupName: group.name, destinationUrl };
   }).immediate();
   if (!resolution) throw notFound('This failover link is unavailable because its group is disabled or has no healthy targets.');
   return resolution;
 }
-export function resolveRotationLink(slug) {
-  return resolveGroup(() => db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE').get(slug));
+export function resolveRotationLink(slug, forward = null) {
+  return resolveGroup(() => db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE').get(slug), forward);
 }
 
-export function listRotationCandidates(slug) {
+export function listRotationCandidates(slug, forward = null) {
   const eligible = getEligibleGroupAndTargets(
     () => db.prepare('SELECT * FROM rotation_groups WHERE slug = ? COLLATE NOCASE').get(slug),
   );
   if (!eligible) throw notFound('This failover link is unavailable because its group is disabled or has no healthy targets.');
-  const { group, targets } = eligible;
-  const start = group.strategy === 'priority' ? 0 : Number(group.cursor || 0) % targets.length;
-  const ordered = group.strategy === 'priority'
-    ? targets
-    : [...targets.slice(start), ...targets.slice(0, start)];
+  const { group, targets, fallbacks } = eligible;
+  const start = targets.length
+    ? (group.strategy === 'priority' ? 0 : Number(group.cursor || 0) % targets.length)
+    : 0;
+  const ordered = targets.length
+    ? (group.strategy === 'priority' ? targets : [...targets.slice(start), ...targets.slice(0, start)])
+    : [];
+  const all = [
+    ...ordered.map((t) => ({ url: t.url, label: t.label, isFallback: false })),
+    ...fallbacks.map((f) => ({ url: f.url, label: f.label, isFallback: true })),
+  ];
+  const hasForward = Boolean(forward && (forward.subPath || (forward.query && Object.keys(forward.query).length)));
   return {
     groupName: group.name,
     strategy: group.strategy,
-    candidates: ordered.map((target) => ({ url: target.url, label: target.label })),
+    candidates: all.map((item) => ({
+      url: hasForward ? appendForwardedPathAndQuery(item.url, forward) : item.url,
+      baseUrl: item.url,
+      label: item.label,
+      ...(item.isFallback ? { isFallback: true } : {}),
+    })),
   };
 }
 
-export function resolveVerifiedEntryDomain(hostname) {
+export function resolveVerifiedEntryDomain(hostname, forward = null) {
   const normalized = normalizeEntryDomain(hostname);
   if (!normalized) throw notFound('This entry domain is unavailable.');
   return resolveGroup(() => db.prepare(`SELECT * FROM rotation_groups
-    WHERE entry_domain = ? COLLATE NOCASE AND entry_domain_verified_at IS NOT NULL`).get(normalized));
+    WHERE entry_domain = ? COLLATE NOCASE AND entry_domain_verified_at IS NOT NULL`).get(normalized), forward);
 }
 
 export function startEntryDomainVerification(groupId, userId) {

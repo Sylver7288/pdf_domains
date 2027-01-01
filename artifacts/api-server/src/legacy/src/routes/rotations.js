@@ -62,20 +62,25 @@ const logger = pino();
 
 rotationsRouter.get('/entry', rotationResolveLimiter, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const result = resolveVerifiedEntryDomain(entryHostFromRequest(req));
+  const subPath = typeof req.query.path === 'string' ? req.query.path : '';
+  const result = resolveVerifiedEntryDomain(entryHostFromRequest(req), { subPath, query: req.query });
   // Empty response avoids exposing user-controlled values in an HTML body.
   res.status(302).setHeader('Location', result.destinationUrl).end();
 });
 
 rotationsRouter.get('/r/:slug', rotationResolveLimiter, (req, res) => {
   const { slug } = ResolveRotationLinkParams.parse({ slug: req.params.slug });
-  res.json(ResolveRotationLinkResponse.parse(resolveRotationLink(slug)));
+  const subPath = typeof req.query.path === 'string' ? req.query.path : '';
+  const hasForward = Boolean(subPath || Object.keys(req.query || {}).length);
+  res.json(ResolveRotationLinkResponse.parse(resolveRotationLink(slug, hasForward ? { subPath, query: req.query } : null)));
 });
 
 rotationsRouter.get('/r/:slug/candidates', rotationResolveLimiter, (req, res) => {
   const { slug } = ResolveRotationLinkParams.parse({ slug: req.params.slug });
+  const subPath = typeof req.query.path === 'string' ? req.query.path : '';
+  const hasForward = Boolean(subPath || Object.keys(req.query || {}).length);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(listRotationCandidates(slug));
+  res.json(listRotationCandidates(slug, hasForward ? { subPath, query: req.query } : null));
 });
 
 const manage = express.Router();

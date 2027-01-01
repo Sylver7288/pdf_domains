@@ -18,9 +18,10 @@ import { useTitle } from '../../components/layouts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/AppContext.jsx';
 import { Alert, ConfirmDialog, Empty, Field, PageHead, PageLoader } from '../../components/ui.jsx';
-import { post } from '../../lib/api.js';
+import { get, post } from '../../lib/api.js';
 import './domain-failover.css';
 import EntryDomainCard from './EntryDomainCard.jsx';
+import GlobalFallbackPoolCard from './GlobalFallbackPoolCard.jsx';
 
 const dateTime = (value) => value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Not checked yet';
 const ago = (value) => {
@@ -205,9 +206,10 @@ function FailoverOverviewContent() {
       </div>}
     </section>
     <section className="failover-lower-grid">
-      <div className="card failover-info-card"><div className="failover-info-icon"><Link2 size={19} /></div><div><span className="failover-kicker">Public links</span><h3>One link, healthy destinations</h3><p>Share <code>/r/your-slug</code>. The link resolves to an enabled, healthy destination in this group.</p></div></div>
+      <div className="card failover-info-card"><div className="failover-info-icon"><Link2 size={19} /></div><div><span className="failover-kicker">Public links</span><h3>One link, healthy destinations</h3><p>Share <code>/r/your-slug</code>. The link resolves to an enabled, healthy destination in this group (and forwards incoming paths &amp; query strings).</p></div></div>
       <div className="card failover-info-card"><div className="failover-info-icon info-muted"><Clock3 size={19} /></div><div><span className="failover-kicker">Separate monitoring</span><h3>Expiry tracking stays as-is</h3><p>Failover targets and availability checks are separate from your domain registrations and renewal reminders.</p><Link to="/domains" className="small">Go to domain expiry monitor <ArrowLeft size={13} className="arrow-forward" /></Link></div></div>
     </section>
+    <GlobalFallbackPoolCard />
     {showCreate && <GroupForm onClose={() => setShowCreate(false)} />}
     <ConfirmDialog open={Boolean(deleting)} title={`Delete ${deleting?.name || 'group'}?`} confirmLabel={deleteGroup.isPending ? 'Deleting…' : 'Delete group'} danger onConfirm={remove} onCancel={() => !deleteGroup.isPending && setDeleting(null)}>This removes the failover group, all its destinations, and its check history. Existing public links will stop resolving.</ConfirmDialog>
   </div>;
@@ -299,6 +301,15 @@ function FailoverGroupDetailContent() {
   const [checkAfterAdd, setCheckAfterAdd] = useState(true);
   const [deepChecking, setDeepChecking] = useState(false);
   const [idProbe, setIdProbe] = useState({ running: false, data: null, error: '', holdingTargetId: null });
+  const [targetStats, setTargetStats] = useState({});
+  useEffect(() => {
+    if (!validId) return;
+    let cancelled = false;
+    get(`/failover-extras/groups/${groupId}/stats`)
+      .then((res) => { if (!cancelled && res?.stats) setTargetStats(res.stats); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [validId, groupId, detail?.group?.lastCheckedAt]);
   const detail = detailQuery.data;
   const group = detail?.group;
   const maxTargets = user?.role === 'admin' ? 20 : (limits?.maxFailoverTargets ?? 2);
@@ -431,7 +442,7 @@ function FailoverGroupDetailContent() {
         {activeTarget && <div className="failover-active-target"><span className="active-marker"><Check size={14} /></span><div><small>Currently selected</small><strong>{activeTarget.label}</strong><span>{activeTarget.url}</span></div><span className="active-live">Serving</span></div>}
         {targets.length === 0 ? <Empty title="No destinations configured" action={<button type="button" className="btn btn-primary btn-sm" onClick={() => setAddOpen(true)}><Plus size={15} /> Add destination</button>}>Add at least two destinations for reliable failover.</Empty> : <div className="failover-target-list">{targets.map((target, index) => <article key={target.id} className={`failover-target-row ${target.id === group.activeTargetId ? 'is-active' : ''}`} data-testid={`row-failover-target-${target.id}`}>
           <div className="target-order">{String(index + 1).padStart(2, '0')}<span>{target.priority === 1 ? 'Top priority' : `Priority ${target.priority}`}</span></div>
-          <div className="target-main"><div className="target-name-line"><strong>{target.label}</strong>{target.telegramUnavailable ? <span className="failover-health health-telegram" data-testid={`status-telegram-hold-${target.id}`}><i />Telegram reported unavailable</span> : <HealthPill health={target.health} enabled={target.enabled} />}{target.id === group.activeTargetId && <span className="active-tag">Active</span>}</div><a href={target.url} className="target-url" target="_blank" rel="noreferrer"><span>{target.url}</span><ExternalLink size={13} /></a><div className="target-stats"><span>{target.httpStatus ? `HTTP ${target.httpStatus}` : 'No response'}</span><span>{target.responseTimeMs != null ? `${target.responseTimeMs} ms` : '— ms'}</span><span>Checked {ago(target.lastCheckedAt).toLowerCase()}</span></div>{target.lastError && <div className="target-last-error"><CircleAlert size={13} />{target.lastError}</div>}{target.telegramUnavailable && <div className="target-telegram-hold" data-testid={`text-telegram-reason-${target.id}`}><Send size={13} /><span>Held by Telegram report{target.telegramReportedAt ? ` · ${dateTime(target.telegramReportedAt)}` : ''}{target.telegramReason ? ` · ${target.telegramReason}` : ''}. Excluded from routing regardless of server checks.</span><button type="button" className="btn btn-secondary btn-sm" data-testid={`button-restore-target-${target.id}`} disabled={updateTargetStatus.isPending} onClick={() => setRestoring(target)}><RotateCcw size={14} /> Restore destination</button></div>}</div>
+          <div className="target-main"><div className="target-name-line"><strong>{target.label}</strong>{target.telegramUnavailable ? <span className="failover-health health-telegram" data-testid={`status-telegram-hold-${target.id}`}><i />Telegram reported unavailable</span> : <HealthPill health={target.health} enabled={target.enabled} />}{target.id === group.activeTargetId && <span className="active-tag">Active</span>}</div><a href={target.url} className="target-url" target="_blank" rel="noreferrer"><span>{target.url}</span><ExternalLink size={13} /></a><div className="target-stats"><span>{target.httpStatus ? `HTTP ${target.httpStatus}` : 'No response'}</span><span>{target.responseTimeMs != null ? `${target.responseTimeMs} ms` : '— ms'}</span><span>Checked {ago(target.lastCheckedAt).toLowerCase()}</span>{(() => { const st = targetStats[target.url]; if (!st || (!st.hits && !st.blocks)) return null; return <span data-testid={`stats-target-${target.id}`}>Hits: <strong>{st.hits}</strong> · Skipped: <strong>{st.blocks}</strong></span>; })()}</div>{target.lastError && <div className="target-last-error"><CircleAlert size={13} />{target.lastError}</div>}{target.telegramUnavailable && <div className="target-telegram-hold" data-testid={`text-telegram-reason-${target.id}`}><Send size={13} /><span>Held by Telegram report{target.telegramReportedAt ? ` · ${dateTime(target.telegramReportedAt)}` : ''}{target.telegramReason ? ` · ${target.telegramReason}` : ''}. Excluded from routing regardless of server checks.</span><button type="button" className="btn btn-secondary btn-sm" data-testid={`button-restore-target-${target.id}`} disabled={updateTargetStatus.isPending} onClick={() => setRestoring(target)}><RotateCcw size={14} /> Restore destination</button></div>}</div>
           <div className="target-controls"><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${target.label} up`} title="Move up" disabled={index === 0 || updateTargetStatus.isPending} onClick={() => moveTarget(target, index, -1)}><ArrowUp size={15} /></button><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${target.label} down`} title="Move down" disabled={index === targets.length - 1 || updateTargetStatus.isPending} onClick={() => moveTarget(target, index, 1)}><ArrowDown size={15} /></button><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Edit ${target.label}`} title="Edit" onClick={() => setEditTarget(target)}><SlidersHorizontal size={15} /></button><button type="button" className={`btn btn-ghost btn-sm target-enable ${target.enabled ? '' : 'is-paused'}`} onClick={() => toggleTarget(target)} disabled={updateTargetStatus.isPending}>{target.enabled ? 'Pause' : 'Enable'}</button><button type="button" className="btn btn-ghost btn-icon btn-sm target-delete" aria-label={`Remove ${target.label}`} title="Remove" disabled={targets.length <= 2 || deleteTarget.isPending} onClick={() => setDeletingTarget(target)}><Trash2 size={15} /></button></div>
         </article>)}</div>}
         {addOpen && <form className="failover-add-target" onSubmit={add}><div className="failover-add-title"><strong>Add destination</strong><button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setAddOpen(false)} aria-label="Close"><X size={16} /></button></div><div className="failover-add-grid"><Field label="URL" htmlFor="new-target-url"><input id="new-target-url" className="input" type="url" required placeholder="https://backup.example.com" value={newTarget.url} onChange={(e) => setNewTarget((v) => ({ ...v, url: e.target.value }))} /></Field><Field label="Label" htmlFor="new-target-label"><input id="new-target-label" className="input" required maxLength={100} placeholder="Backup" value={newTarget.label} onChange={(e) => setNewTarget((v) => ({ ...v, label: e.target.value }))} /></Field><Field label="Priority" htmlFor="new-target-priority"><input id="new-target-priority" className="input" type="number" min="1" max="100" value={newTarget.priority} onChange={(e) => setNewTarget((v) => ({ ...v, priority: e.target.value }))} /></Field></div><label className="small muted row" style={{ gap: 8, alignItems: 'center' }}><input type="checkbox" checked={checkAfterAdd} onChange={(e) => setCheckAfterAdd(e.target.checked)} /> Run a deep health check immediately after adding</label>{targetFormError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{targetFormError}</div>}<div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setAddOpen(false)}>Cancel</button><button type="submit" className="btn btn-primary btn-sm" disabled={addTarget.isPending}>{addTarget.isPending && <span className="spinner" />} Add destination</button></div></form>}
@@ -498,8 +509,24 @@ async function probeMirrorFromBrowser(url, timeoutMs = 3500) {
   }
 }
 
+function sendVisitorBeacon(slug, payload) {
+  const endpoint = `/api/r/${encodeURIComponent(slug)}/beacon`;
+  const body = JSON.stringify(payload);
+  try {
+    if (typeof navigator?.sendBeacon === 'function') {
+      const blob = new Blob([body], { type: 'application/json' });
+      if (navigator.sendBeacon(endpoint, blob)) return;
+    }
+  } catch { /* fall through to keepalive fetch */ }
+  try {
+    void fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true });
+  } catch { /* best-effort telemetry */ }
+}
+
 export function PublicFailoverResolver() {
-  const { slug = '' } = useParams();
+  const params = useParams();
+  const slug = params.slug || '';
+  const subPath = params['*'] || '';
   const safeSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
   const [probeState, setProbeState] = useState({
     status: safeSlug ? 'loading' : 'unavailable',
@@ -514,7 +541,10 @@ export function PublicFailoverResolver() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/r/${encodeURIComponent(slug)}/candidates`, { cache: 'no-store' });
+        const qs = new URLSearchParams(window.location.search || '');
+        if (subPath) qs.set('path', subPath);
+        const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetch(`/api/r/${encodeURIComponent(slug)}/candidates${querySuffix}`, { cache: 'no-store' });
         if (cancelled) return;
         if (res.status === 404) {
           setProbeState({ status: 'unavailable', groupName: '', candidates: [], selectedUrl: '', useLegacyFallback: false });
@@ -526,7 +556,12 @@ export function PublicFailoverResolver() {
         }
         const data = await res.json();
         const safeCandidates = (Array.isArray(data?.candidates) ? data.candidates : [])
-          .map((item) => ({ url: toSafeHttpUrl(item?.url), label: String(item?.label || '') }))
+          .map((item) => ({
+            url: toSafeHttpUrl(item?.url),
+            baseUrl: toSafeHttpUrl(item?.baseUrl || item?.url),
+            label: String(item?.label || ''),
+            isFallback: Boolean(item?.isFallback),
+          }))
           .filter((item) => Boolean(item.url));
         if (!safeCandidates.length) {
           setProbeState({ status: 'unavailable', groupName: data?.groupName || '', candidates: [], selectedUrl: '', useLegacyFallback: false });
@@ -539,15 +574,19 @@ export function PublicFailoverResolver() {
           selectedUrl: '',
           useLegacyFallback: false,
         });
+        const skipped = [];
         for (const candidate of safeCandidates) {
           const ok = await probeMirrorFromBrowser(candidate.url, 3500);
           if (cancelled) return;
           if (ok) {
+            sendVisitorBeacon(slug, { active: candidate.baseUrl || candidate.url, blocked: skipped });
             setProbeState((prev) => ({ ...prev, status: 'redirecting', selectedUrl: candidate.url }));
             window.location.replace(candidate.url);
             return;
           }
+          skipped.push(candidate.baseUrl || candidate.url);
         }
+        if (skipped.length) sendVisitorBeacon(slug, { blocked: skipped });
         setProbeState((prev) => ({ ...prev, status: 'manual' }));
       } catch {
         if (!cancelled) {
@@ -556,7 +595,7 @@ export function PublicFailoverResolver() {
       }
     })();
     return () => { cancelled = true; };
-  }, [slug, safeSlug]);
+  }, [slug, subPath, safeSlug]);
 
   const resolutionQuery = useResolveRotationLink(slug, {
     query: {
@@ -600,7 +639,7 @@ export function PublicFailoverResolver() {
           <div className="resolver-fallback-list">
             {probeState.candidates.map((candidate) => (
               <a key={candidate.url} href={candidate.url} className="resolver-fallback-link">
-                <span>{candidate.label || 'Open destination'}</span>
+                <span>{candidate.label || 'Open destination'}{candidate.isFallback ? ' (backup)' : ''}</span>
                 <small>{candidate.url.replace(/^https?:\/\//i, '')}</small>
                 <ExternalLink size={14} />
               </a>

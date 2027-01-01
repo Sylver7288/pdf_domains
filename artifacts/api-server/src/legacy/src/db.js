@@ -312,6 +312,33 @@ CREATE TABLE IF NOT EXISTS telegram_webhook_logs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tg_webhook_logs_user ON telegram_webhook_logs(user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS global_fallback_targets (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url              TEXT    NOT NULL,
+  label            TEXT    NOT NULL,
+  enabled          INTEGER NOT NULL DEFAULT 1,
+  health           TEXT    NOT NULL DEFAULT 'unknown' CHECK (health IN ('unknown','healthy','unhealthy')),
+  http_status      INTEGER,
+  response_time_ms INTEGER,
+  last_checked_at  INTEGER,
+  last_error       TEXT,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  UNIQUE (user_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_global_fallback_user ON global_fallback_targets(user_id, id);
+
+CREATE TABLE IF NOT EXISTS rotation_target_stats (
+  group_id      INTEGER NOT NULL REFERENCES rotation_groups(id) ON DELETE CASCADE,
+  target_url    TEXT    NOT NULL,
+  hits          INTEGER NOT NULL DEFAULT 0,
+  blocks        INTEGER NOT NULL DEFAULT 0,
+  last_hit_at   INTEGER,
+  last_block_at INTEGER,
+  PRIMARY KEY (group_id, target_url)
+);
 `);
 
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_verified')) {

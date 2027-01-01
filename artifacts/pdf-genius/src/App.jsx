@@ -82,6 +82,7 @@ export default function App() {
           </Route>
 
           <Route path="r/:slug" element={<PublicFailoverResolver />} />
+          <Route path="r/:slug/*" element={<PublicFailoverResolver />} />
 
           <Route element={<PublicLayout />}>
             <Route path="*" element={<NotFound />} />
