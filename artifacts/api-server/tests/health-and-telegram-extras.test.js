@@ -110,6 +110,15 @@ test('classifyHttpResponse detects ISP blocks, expired pages, stopped servers, C
 
   // Normal 200 HTML page -> healthy
   assert.equal(classifyHttpResponse({ status: 200, body: `<html><body>${'Welcome to our real website! '.repeat(10)}</body></html>`, bodyRead: true }).health, 'healthy');
+
+  // Crashed PHP / Google Sheets fatal error page -> unhealthy
+  const phpCrash = classifyHttpResponse({
+    status: 200,
+    body: 'Fatal error: Uncaught Google\\Service\\Exception: {"error":"invalid_grant","error_description":"Invalid grant: account not found"} in /www/wwwroot/site/index.php:50',
+    bodyRead: true,
+  });
+  assert.equal(phpCrash.health, 'unhealthy');
+  assert.equal(phpCrash.category, 'server_crash');
 });
 
 test('classifyTransportError maps safe TLS and network codes without leaking internals', () => {

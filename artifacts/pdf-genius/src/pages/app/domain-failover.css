@@ -140,6 +140,13 @@
 .failover-open-link { display: inline-flex; align-items: center; gap: 5px; margin-top: 10px; font-size: .76rem; font-weight: 600; }
 .failover-check-card { overflow: hidden; }
 .failover-check-card .card-head { display: flex; justify-content: space-between; align-items: center; padding: 15px 17px; border-bottom: 1px solid var(--border); }
+.failover-check-toggle { width: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; }
+.failover-check-toggle[aria-expanded="false"] { border-bottom: 0; }
+.failover-check-toggle:hover { background: var(--surface-2); }
+.failover-check-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.failover-check-toggle-right { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); }
+.failover-check-chevron { transition: transform .18s ease; }
+.failover-check-chevron.is-open { transform: rotate(180deg); }
 .failover-check-card .card-head h3 { font-size: .92rem; }
 .check-count { min-width: 23px; height: 23px; display: grid; place-items: center; border-radius: 50%; color: var(--text-2); background: var(--surface-2); font-size: .68rem; font-variant-numeric: tabular-nums; }
 .failover-check-list { padding: 0 16px; }

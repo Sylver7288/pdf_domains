@@ -46,6 +46,16 @@ const CF_10XX_MARKERS = [
   'error code: 1016',
 ];
 
+const SERVER_CRASH_MARKERS = [
+  'fatal error:',
+  'parse error:',
+  'uncaught google\\service\\exception',
+  'invalid_grant',
+  'stack trace: #0',
+  'call to undefined function',
+  'failed to open stream',
+];
+
 const WAF_MARKERS = [
   'just a moment', 'challenges.cloudflare.com', '_cf_chl_', '__cf_chl_',
   'cf-browser-verification', 'attention required', 'checking your browser',
@@ -146,6 +156,13 @@ export function classifyHttpResponse({
         health: 'unhealthy',
         category: 'cloudflare_10xx',
         reason: 'Cloudflare DNS or origin configuration error (10xx).',
+      };
+    }
+    if (SERVER_CRASH_MARKERS.some((marker) => hay.includes(marker))) {
+      return {
+        health: 'unhealthy',
+        category: 'server_crash',
+        reason: 'Origin script crashed (PHP / runtime fatal error).',
       };
     }
     if (bodyLen < 50 && ![204, 301, 302, 304, 307, 308].includes(code)) {

@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Globe2 } from 'lucide-react';
+import { Check, Copy, ExternalLink, Globe2 } from 'lucide-react';
 import {
   getGetRotationGroupQueryKey, getGetRotationSummaryQueryKey, getListRotationGroupsQueryKey,
   useStartEntryDomainVerification, useVerifyEntryDomain, usePreviewEntryDomain,
 } from '@workspace/api-client-react';
+import { useToast } from '../../context/AppContext.jsx';
 import { ConfirmDialog } from '../../components/ui.jsx';
 
 export default function EntryDomainCard({ group }) {
   const client = useQueryClient();
+  const toast = useToast();
   const start = useStartEntryDomainVerification();
   const verify = useVerifyEntryDomain();
   const preview = usePreviewEntryDomain();
@@ -18,6 +20,14 @@ export default function EntryDomainCard({ group }) {
   const busy = start.isPending || verify.isPending || preview.isPending;
   const verified = group.entryDomainStatus === 'verified';
   const challenge = group.entryDomainChallenge;
+  const copyText = async (value, label) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(`${label} copied.`);
+    } catch {
+      toast.error('Clipboard access is unavailable.');
+    }
+  };
   useEffect(() => {
     setMessage('');
     setDestination('');
@@ -52,33 +62,51 @@ export default function EntryDomainCard({ group }) {
       onError: failed,
     });
   };
+  const entryHref = group.entryDomain ? `https://${group.entryDomain}` : '';
+  const serverCmd = group.entryDomain ? `sudo add-entry-domain ${group.entryDomain}` : '';
   return <section className="card failover-share-card" data-testid="card-entry-domain">
     <span className="failover-kicker">Entry domain</span>
-    <h3>{verified ? 'Ownership verified · hosting not connected' : challenge ? 'Waiting for ownership proof' : group.entryDomain ? 'Ownership not verified' : 'Not configured'}</h3>
-    <div className="failover-copy-field"><Globe2 size={15} /><span data-testid="text-entry-domain">{group.entryDomain || 'Not configured'}</span></div>
-    {!group.entryDomain && <p className="muted small">Add your domain in Settings. Leave it blank if you only want to use the generated /r link.</p>}
+    <h3>{verified ? 'Ownership verified' : challenge ? 'Step 2 · Verify DNS TXT' : group.entryDomain ? 'Step 1 · Verify ownership' : 'Not configured'}</h3>
+    <div className="failover-copy-field">
+      <Globe2 size={15} />
+      <span data-testid="text-entry-domain" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.entryDomain || 'Not configured'}</span>
+      {verified && entryHref && <button type="button" onClick={() => copyText(entryHref, 'Entry domain URL')} aria-label="Copy entry domain URL"><Copy size={14} /></button>}
+    </div>
+    {verified && entryHref && <a href={entryHref} target="_blank" rel="noreferrer" className="failover-open-link">Open {group.entryDomain} <ExternalLink size={13} /></a>}
+    {!group.entryDomain && <p className="muted small">Click <strong>Settings</strong> above to add your custom domain (e.g. <code>go.yourbrand.com</code>). Leave blank to use the generated <code>/r/</code> link.</p>}
     {group.entryDomain && <>
-      {verified && <p className="muted small">DNS TXT ownership was verified on {new Date(group.entryDomainVerifiedAt).toLocaleString()}. This is not a live hosting or traffic connection.</p>}
-      {!verified && <p className="muted small">Generate a TXT challenge to prove ownership. If you choose to verify, add only the TXT record below at your DNS provider, then check it here. This does not move visitor traffic.</p>}
-      {challenge && <div className="small">
+      <div className="small" style={{ display: 'grid', gap: 5, margin: '10px 0 12px', padding: '9px 11px', borderRadius: 9, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--success)' }}><Check size={13} /> 1. Entry domain saved</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: verified ? 'var(--success)' : 'var(--text-2)' }}>{verified ? <Check size={13} /> : <strong style={{ width: 13, textAlign: 'center' }}>2</strong>} {verified ? '2. DNS TXT ownership verified' : '2. Add TXT record & verify ownership'}</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-2)' }}><strong style={{ width: 13, textAlign: 'center' }}>3</strong> 3. Point A record to your server &amp; enable HTTPS</span>
+      </div>
+      {verified && <p className="muted small">Verified on {new Date(group.entryDomainVerifiedAt).toLocaleString()}. To connect live traffic (one-time per domain), point its <code>A</code> record to your server and run the command below:</p>}
+      {verified && serverCmd && <div className="failover-copy-field" style={{ marginTop: 8, marginBottom: 10 }}>
+        <input readOnly value={serverCmd} aria-label="Server HTTPS setup command" />
+        <button type="button" onClick={() => copyText(serverCmd, 'Server command')} aria-label="Copy server command"><Copy size={14} /></button>
+      </div>}
+      {!verified && <p className="muted small">Generate a TXT challenge to prove ownership, add it at your DNS provider, then click <strong>Check ownership</strong>.</p>}
+      {challenge && <div className="small" style={{ marginBottom: 10 }}>
         <p><strong>Type:</strong> TXT<br /><strong>Name:</strong> <code style={{ overflowWrap: 'anywhere' }}>{challenge.recordName}</code></p>
-        <label className="label" htmlFor="entry-domain-txt">TXT value (copy exactly)</label>
+        <div className="row row-between" style={{ marginBottom: 4 }}>
+          <label className="label" htmlFor="entry-domain-txt" style={{ margin: 0 }}>TXT value (copy exactly)</label>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyText(challenge.recordValue, 'TXT value')}><Copy size={13} /> Copy</button>
+        </div>
         <textarea id="entry-domain-txt" className="input" readOnly value={challenge.recordValue} rows={3} />
-        <p className="muted">Expires {new Date(challenge.expiresAt).toLocaleString()}. Some DNS providers expect only the record name relative to your zone. DNS propagation can take time.</p>
+        <p className="muted">Expires {new Date(challenge.expiresAt).toLocaleString()}.</p>
       </div>}
       <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
         <button className="btn btn-secondary btn-sm" type="button" disabled={busy} onClick={() => verified ? setConfirmRestart(true) : generate()}>{start.isPending ? 'Generating…' : challenge || verified ? 'Generate new record' : 'Generate TXT record'}</button>
         {challenge && <button className="btn btn-primary btn-sm" type="button" disabled={busy} onClick={check}>{verify.isPending ? 'Checking DNS…' : 'Check ownership'}</button>}
         {verified && <button className="btn btn-primary btn-sm" type="button" disabled={busy} onClick={testRoute}>{preview.isPending ? 'Selecting…' : 'Preview routing'}</button>}
       </div>
-      {destination && <p className="small" role="status"><strong>Routing preview:</strong> <span style={{ overflowWrap: 'anywhere' }}>{destination}</span><br />No navigation or hosting activation occurred. Round-robin previews advance the selection.</p>}
+      {destination && <p className="small" role="status"><strong>Routing preview:</strong> <span style={{ overflowWrap: 'anywhere' }}>{destination}</span></p>}
       {message && <p className="failover-form-error" role="alert">{message}</p>}
-      <details className="small" style={{ marginTop: 16 }}>
-        <summary>Hosting setup — requires separate approval</summary>
-        <p>This SQLite preview is not a public hosting connection. No publication, A/AAAA/CNAME change, or TLS setup has been performed.</p>
-        <p>For a later approved deployment, connect the exact hostname and HTTPS certificate to a durable hosting service. Configure its ingress to send entry-domain visits to <code>/api/entry</code> while preserving the original <code>Host</code>. Forwarded-host headers are ignored. Do not use the current preview address as a DNS target.</p>
-        <p>Verify real ingress and redirect behavior before sending traffic. Unknown or unverified hosts, paused groups, inactive or non-Pro owners, stale checks, and groups without healthy destinations do not route.</p>
-        <p>Changing or clearing the domain in Settings removes its verification and claim. Deleting the group releases it. Another group needs a new TXT proof to claim it; old TXT values are not reusable. Your generated /r link remains unchanged.</p>
+      <details className="small" style={{ marginTop: 14 }}>
+        <summary>DNS &amp; hosting notes</summary>
+        <p>Make sure <strong>{group.entryDomain}</strong> is <strong>not</strong> listed as a destination in this group (otherwise it redirects to itself in a loop).</p>
+        <p>On Cloudflare, switch the <code>A</code> record to <strong>DNS only (grey cloud)</strong> while issuing HTTPS, then you can switch SSL/TLS to <strong>Full (strict)</strong> and re-enable proxying.</p>
+        <p>Changing or clearing the domain in Settings removes its verification and claim. Your generated <code>/r/</code> link remains unchanged.</p>
       </details>
     </>}
     <ConfirmDialog open={confirmRestart} title="Reset domain verification?" confirmLabel="Reset and generate" onConfirm={generate} onCancel={() => setConfirmRestart(false)}>
