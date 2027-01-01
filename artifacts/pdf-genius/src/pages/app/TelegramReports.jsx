@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BellRing, ChevronRight, CircleAlert, Inbox, KeyRound, Pause, Play, RefreshCw, Send, Unplug } from 'lucide-react';
+import { BellRing, ChevronRight, CircleAlert, Copy, Inbox, KeyRound, Pause, Play, RefreshCw, Send, ShieldAlert, Unplug, Webhook } from 'lucide-react';
 import {
   getGetRotationSummaryQueryKey, getListRotationGroupsQueryKey,
   getGetTelegramReportSettingsQueryKey, getListTelegramReportsQueryKey, useCheckTelegramReports,
@@ -11,6 +11,7 @@ import { useTitle } from '../../components/layouts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/AppContext.jsx';
 import { Alert, ConfirmDialog, Empty, Field, PageHead } from '../../components/ui.jsx';
+import { get, post, put } from '../../lib/api.js';
 import TelegramMessageExamples from './TelegramMessageExamples.jsx';
 import './domain-failover.css';
 import './telegram-reports.css';
@@ -176,6 +177,224 @@ function ReportsList({ query }) {
   </ol>;
 }
 
+function ExtrasCard({ receiverReady }) {
+  const toast = useToast();
+  const [extras, setExtras] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  const loadExtras = async () => {
+    try {
+      const data = await get('/telegram-reports/extras');
+      setExtras(data);
+      setError('');
+    } catch (err) {
+      setError(err?.message || 'Could not load Telegram automation extras.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadExtras();
+  }, [receiverReady]);
+
+  const updateToggle = async (field, value) => {
+    if (!extras) return;
+    setBusy(field);
+    setError('');
+    try {
+      const updated = await put('/telegram-reports/extras', { [field]: value });
+      setExtras(updated);
+      toast.success('Automation setting updated.');
+    } catch (err) {
+      setError(err?.message || 'Could not update setting.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const toggleWebhook = async (enable) => {
+    setBusy('webhook');
+    setError('');
+    try {
+      const updated = await post(enable ? '/telegram-reports/webhook/setup' : '/telegram-reports/webhook/disable');
+      setExtras(updated);
+      toast.success(enable ? 'Instant Telegram webhook enabled.' : 'Webhook disabled; polling mode is available again.');
+    } catch (err) {
+      setError(err?.message || 'Could not update webhook.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const sendTest = async () => {
+    setBusy('test');
+    setError('');
+    try {
+      await post('/telegram-reports/send-test');
+      toast.success('Test alert sent to your outgoing Telegram chat.');
+    } catch (err) {
+      setError(err?.message || 'Could not send test alert.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const sendDownReport = async () => {
+    setBusy('report');
+    setError('');
+    try {
+      const res = await post('/telegram-reports/send-down-report');
+      toast.success(
+        res.downCount > 0
+          ? `Sent down report (${res.downCount} destination${res.downCount === 1 ? '' : 's'} across ${res.groupCount} group${res.groupCount === 1 ? '' : 's'}).`
+          : 'Sent summary: all enabled destinations are healthy.',
+      );
+    } catch (err) {
+      setError(err?.message || 'Could not send down report.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const copyWebhookUrl = async () => {
+    if (!extras?.webhookUrl) return;
+    try {
+      await navigator.clipboard.writeText(extras.webhookUrl);
+      toast.success('Webhook URL copied.');
+    } catch {
+      toast.error('Clipboard access is unavailable.');
+    }
+  };
+
+  return (
+    <section className="card tg-extras-card" data-testid="card-telegram-extras">
+      <div className="card-head failover-section-head">
+        <div>
+          <span className="failover-kicker">Automation &amp; webhooks</span>
+          <h2>Instant webhook, legacy auto-hold &amp; alert tools</h2>
+        </div>
+        <span className="failover-section-aside"><Webhook size={15} /> Optional upgrades</span>
+      </div>
+      <div className="tg-extras-body">
+        {loading && <p className="muted small">Loading extra Telegram controls…</p>}
+        {error && <div className="failover-form-error" role="alert"><CircleAlert size={15} />{error}</div>}
+        {extras && (
+          <>
+            <div className="tg-extras-grid">
+              <div className="tg-extras-col">
+                <label className={`tg-toggle ${extras.autoBlockLegacy ? 'is-on' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={extras.autoBlockLegacy}
+                    disabled={!receiverReady || busy === 'autoBlockLegacy'}
+                    onChange={(e) => updateToggle('autoBlockLegacy', e.target.checked)}
+                  />
+                  <span className="tg-switch" aria-hidden="true"><i /></span>
+                  <span>
+                    <strong>Auto-hold legacy Komdigi / ISP blocks</strong>
+                    <small>Automatically hold matching targets across your groups when a trusted sender posts Komdigi, Internet Positif, Nawala, or “diblokir” alerts.</small>
+                  </span>
+                </label>
+
+                <label className={`tg-toggle ${extras.notifyOnBlocked ? 'is-on' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={extras.notifyOnBlocked}
+                    disabled={!receiverReady || busy === 'notifyOnBlocked'}
+                    onChange={(e) => updateToggle('notifyOnBlocked', e.target.checked)}
+                  />
+                  <span className="tg-switch" aria-hidden="true"><i /></span>
+                  <span>
+                    <strong>Notify when a destination goes down</strong>
+                    <small>Includes the active backup serving traffic, or warns when 0 working backups remain.</small>
+                  </span>
+                </label>
+
+                <label className={`tg-toggle ${extras.notifyOnRecovery ? 'is-on' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={extras.notifyOnRecovery}
+                    disabled={!receiverReady || busy === 'notifyOnRecovery'}
+                    onChange={(e) => updateToggle('notifyOnRecovery', e.target.checked)}
+                  />
+                  <span className="tg-switch" aria-hidden="true"><i /></span>
+                  <span>
+                    <strong>Notify when a destination recovers</strong>
+                    <small>Send an alert when an unhealthy destination becomes healthy again.</small>
+                  </span>
+                </label>
+              </div>
+
+              <div className="tg-extras-col">
+                <div className="tg-extras-panel">
+                  <strong>Outgoing alert actions</strong>
+                  <p className="muted small">Uses your outgoing Telegram bot &amp; chat ID from <Link to="/domains/alerts">Domain alerts</Link>.</p>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={busy === 'test'} onClick={sendTest}>
+                      <Send size={14} /> {busy === 'test' ? 'Sending…' : 'Send test alert'}
+                    </button>
+                    <button type="button" className="btn btn-primary btn-sm" disabled={busy === 'report'} onClick={sendDownReport}>
+                      <ShieldAlert size={14} /> {busy === 'report' ? 'Sending…' : 'Send down report'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="tg-extras-panel">
+                  <div className="row row-between" style={{ gap: 8 }}>
+                    <strong>Instant webhook mode</strong>
+                    <span className={`tg-chip ${extras.webhookEnabled ? 'tg-page-up' : ''}`}>
+                      {extras.webhookEnabled ? 'Webhook active' : 'Polling mode'}
+                    </span>
+                  </div>
+                  <p className="muted small">Receive alerts instantly via HTTPS POST (requires an HTTPS <code>APP_URL</code>). Also enables <code>/id</code> &amp; <code>/chatid</code> helper commands.</p>
+                  <div className="failover-copy-field" style={{ marginTop: 8 }}>
+                    <Webhook size={14} />
+                    <input readOnly value={extras.webhookUrl} aria-label="Telegram webhook URL" />
+                    <button type="button" onClick={copyWebhookUrl} aria-label="Copy webhook URL"><Copy size={14} /></button>
+                  </div>
+                  <div className="row" style={{ gap: 8, marginTop: 10 }}>
+                    {extras.webhookEnabled ? (
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={busy === 'webhook'} onClick={() => toggleWebhook(false)}>
+                        {busy === 'webhook' ? 'Disabling…' : 'Disable webhook'}
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={!receiverReady || busy === 'webhook'} onClick={() => toggleWebhook(true)}>
+                        {busy === 'webhook' ? 'Registering…' : 'Enable instant webhook'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {extras.webhookLogs?.length > 0 && (
+              <div className="tg-webhook-logs">
+                <div className="row row-between" style={{ marginBottom: 6 }}>
+                  <strong className="small">Recent webhook activity</strong>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadExtras}>Refresh</button>
+                </div>
+                <ul>
+                  {extras.webhookLogs.slice(0, 12).map((log) => (
+                    <li key={log.id}>
+                      <span className="tg-chip">{log.eventType}</span>
+                      {log.domain && <code className="small">{log.domain}</code>}
+                      <span className="small muted">{log.summary}</span>
+                      <time className="small faint">{new Date(log.createdAt).toLocaleTimeString(undefined, { timeStyle: 'short' })}</time>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function TelegramReportsContent() {
   const toast = useToast();
   const client = useQueryClient();
@@ -228,6 +447,7 @@ function TelegramReportsContent() {
           <div className="tg-guide-note"><BellRing size={16} /><p>Administrator alerts reuse your <Link to="/domains/alerts">Domain monitor alert settings</Link>. Email delivery requires configured SMTP; preview email logging is not delivery. Without a delivery channel, reports are still saved here and marked as not configured.</p></div>
         </aside>
       </div>
+      <ExtrasCard receiverReady={Boolean(settings.tokenSet && settings.sourceGroupId)} />
     </>}
     <section className="card failover-section">
       <div className="card-head failover-section-head"><div><span className="failover-kicker">History</span><h2>Received reports <span className="faint">(latest 100)</span></h2></div><span className="failover-section-aside"><Send size={15} /> Refreshes every 15s</span></div>

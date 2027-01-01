@@ -317,7 +317,9 @@ manage.delete('/:groupId/targets/:targetId', (req, res) => {
 manage.post('/:groupId/check', rotationCheckLimiter, asyncHandler(async (req, res) => {
   const id = groupId(req, CheckRotationGroupParams);
   ownGroup(id, req.user.id);
-  const result = await checkRotationGroup(id, req.user.id);
+  const deepCheck = req.body?.deepCheck === true;
+  const retry = req.body?.retry === true;
+  const result = await checkRotationGroup(id, req.user.id, { deepCheck, retry });
   res.json(CheckRotationGroupResponse.parse(result));
 }));
 

@@ -296,6 +296,8 @@ function FailoverGroupDetailContent() {
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
   const [targetFormError, setTargetFormError] = useState('');
   const [newTarget, setNewTarget] = useState({ url: '', label: '', priority: '1' });
+  const [checkAfterAdd, setCheckAfterAdd] = useState(true);
+  const [deepChecking, setDeepChecking] = useState(false);
   const [idProbe, setIdProbe] = useState({ running: false, data: null, error: '', holdingTargetId: null });
   const detail = detailQuery.data;
   const group = detail?.group;
@@ -313,6 +315,18 @@ function FailoverGroupDetailContent() {
   ]);
   const toggleGroup = () => updateGroup.mutate({ groupId, data: { enabled: !group.enabled } }, { onSuccess: async () => { await invalidateDetail(); toast.success(`Group ${group.enabled ? 'paused' : 'enabled'}.`); }, onError: (err) => toast.error(errorMessage(err, 'Could not update group.')) });
   const runCheck = () => check.mutate({ groupId }, { onSuccess: async (result) => { await invalidateDetail(); toast.success(`Checked ${result.checkedCount} destination server${result.checkedCount === 1 ? '' : 's'}; ${result.healthyCount} responding.`); }, onError: (err) => toast.error(errorMessage(err, 'Health check failed.')) });
+  const runDeepCheck = async () => {
+    setDeepChecking(true);
+    try {
+      const result = await post(`/rotation-groups/${groupId}/check`, { deepCheck: true, retry: true });
+      await invalidateDetail();
+      toast.success(`Deep check finished: ${result.healthyCount}/${result.checkedCount} healthy (DNS, expired/parked, ISP block, Cloudflare, SSL & retry).`);
+    } catch (err) {
+      toast.error(err?.message || 'Deep health check failed.');
+    } finally {
+      setDeepChecking(false);
+    }
+  };
   const runIndonesiaGroupCheck = async () => {
     setIdProbe((prev) => ({ ...prev, running: true, error: '' }));
     try {
@@ -357,7 +371,21 @@ function FailoverGroupDetailContent() {
     setTargetFormError('');
     if (!/^https?:\/\//i.test(newTarget.url.trim())) return setTargetFormError('Use a destination beginning with http:// or https://.');
     addTarget.mutate({ groupId, data: { url: newTarget.url.trim(), label: newTarget.label.trim(), priority: Number(newTarget.priority), enabled: true } }, {
-      onSuccess: async () => { await invalidateDetail(); toast.success('Destination added.'); setAddOpen(false); setNewTarget({ url: '', label: '', priority: String(targets.length + 2) }); },
+      onSuccess: async () => {
+        setAddOpen(false);
+        setNewTarget({ url: '', label: '', priority: String(targets.length + 2) });
+        if (checkAfterAdd) {
+          try {
+            const res = await post(`/rotation-groups/${groupId}/check`, { deepCheck: true, retry: true });
+            toast.success(`Destination added and checked (${res.healthyCount}/${res.checkedCount} healthy).`);
+          } catch {
+            toast.success('Destination added.');
+          }
+        } else {
+          toast.success('Destination added.');
+        }
+        await invalidateDetail();
+      },
       onError: (err) => setTargetFormError(errorMessage(err, 'Could not add destination.')),
     });
   };
@@ -396,7 +424,7 @@ function FailoverGroupDetailContent() {
     <div className="failover-breadcrumb"><Link to="/domains">Domains</Link><ChevronRight size={14} /><Link to="/domains/failover">Failover</Link><ChevronRight size={14} /><span>{group.name}</span></div>
     <div className="failover-detail-head">
        <div><Link className="failover-back-link" to="/domains/failover"><ArrowLeft size={15} /> All groups</Link><div className="failover-detail-title"><div><span className="failover-kicker">Failover group</span><h1>{group.name}</h1></div><HealthPill enabled={group.enabled} health={group.healthyTargetCount ? 'healthy' : 'unhealthy'} /></div><div className="failover-meta-line"><span><SlidersHorizontal size={14} />{group.strategy === 'priority' ? 'Priority routing' : 'Round robin'}</span><span><Activity size={14} />{group.healthyTargetCount} of {group.targetCount} servers available</span><span><Clock3 size={14} />Checked {ago(group.lastCheckedAt).toLowerCase()}</span><span><RefreshCw size={14} />Auto-check every {checkIntervalMinutes}m</span></div></div>
-      <div className="failover-detail-actions"><button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>Settings</button><button type="button" className={`btn ${group.enabled ? 'btn-secondary' : 'btn-primary'}`} disabled={updateGroup.isPending} onClick={toggleGroup}>{updateGroup.isPending ? <span className="spinner" /> : null}{group.enabled ? 'Pause group' : 'Enable group'}</button><button type="button" className="btn btn-primary" onClick={runCheck} disabled={check.isPending}>{check.isPending ? <LoaderCircle size={16} className="failover-rotate" /> : <RefreshCw size={16} />} Check server availability</button></div>
+      <div className="failover-detail-actions"><button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>Settings</button><button type="button" className={`btn ${group.enabled ? 'btn-secondary' : 'btn-primary'}`} disabled={updateGroup.isPending} onClick={toggleGroup}>{updateGroup.isPending ? <span className="spinner" /> : null}{group.enabled ? 'Pause group' : 'Enable group'}</button><button type="button" className="btn btn-secondary" onClick={runDeepCheck} disabled={deepChecking || check.isPending} data-testid="button-deep-check">{deepChecking ? <LoaderCircle size={16} className="failover-rotate" /> : <ShieldCheck size={16} />} Deep check</button><button type="button" className="btn btn-primary" onClick={runCheck} disabled={check.isPending || deepChecking}>{check.isPending ? <LoaderCircle size={16} className="failover-rotate" /> : <RefreshCw size={16} />} Check server availability</button></div>
     </div>
     <div className="failover-detail-grid">
       <section className="card failover-targets-card"><div className="card-head failover-section-head"><div><span className="failover-kicker">Routing order</span><h2>Destinations <span className="faint">({targets.length})</span></h2></div><button type="button" className="btn btn-secondary btn-sm" title={targets.length >= maxTargets ? `Your plan allows up to ${maxTargets} destinations in this group.` : undefined} onClick={() => { setTargetFormError(''); setAddOpen((v) => !v); }} disabled={targets.length >= maxTargets}><Plus size={15} /> Add destination</button></div>
@@ -406,7 +434,7 @@ function FailoverGroupDetailContent() {
           <div className="target-main"><div className="target-name-line"><strong>{target.label}</strong>{target.telegramUnavailable ? <span className="failover-health health-telegram" data-testid={`status-telegram-hold-${target.id}`}><i />Telegram reported unavailable</span> : <HealthPill health={target.health} enabled={target.enabled} />}{target.id === group.activeTargetId && <span className="active-tag">Active</span>}</div><a href={target.url} className="target-url" target="_blank" rel="noreferrer"><span>{target.url}</span><ExternalLink size={13} /></a><div className="target-stats"><span>{target.httpStatus ? `HTTP ${target.httpStatus}` : 'No response'}</span><span>{target.responseTimeMs != null ? `${target.responseTimeMs} ms` : '— ms'}</span><span>Checked {ago(target.lastCheckedAt).toLowerCase()}</span></div>{target.lastError && <div className="target-last-error"><CircleAlert size={13} />{target.lastError}</div>}{target.telegramUnavailable && <div className="target-telegram-hold" data-testid={`text-telegram-reason-${target.id}`}><Send size={13} /><span>Held by Telegram report{target.telegramReportedAt ? ` · ${dateTime(target.telegramReportedAt)}` : ''}{target.telegramReason ? ` · ${target.telegramReason}` : ''}. Excluded from routing regardless of server checks.</span><button type="button" className="btn btn-secondary btn-sm" data-testid={`button-restore-target-${target.id}`} disabled={updateTargetStatus.isPending} onClick={() => setRestoring(target)}><RotateCcw size={14} /> Restore destination</button></div>}</div>
           <div className="target-controls"><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${target.label} up`} title="Move up" disabled={index === 0 || updateTargetStatus.isPending} onClick={() => moveTarget(target, index, -1)}><ArrowUp size={15} /></button><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${target.label} down`} title="Move down" disabled={index === targets.length - 1 || updateTargetStatus.isPending} onClick={() => moveTarget(target, index, 1)}><ArrowDown size={15} /></button><button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Edit ${target.label}`} title="Edit" onClick={() => setEditTarget(target)}><SlidersHorizontal size={15} /></button><button type="button" className={`btn btn-ghost btn-sm target-enable ${target.enabled ? '' : 'is-paused'}`} onClick={() => toggleTarget(target)} disabled={updateTargetStatus.isPending}>{target.enabled ? 'Pause' : 'Enable'}</button><button type="button" className="btn btn-ghost btn-icon btn-sm target-delete" aria-label={`Remove ${target.label}`} title="Remove" disabled={targets.length <= 2 || deleteTarget.isPending} onClick={() => setDeletingTarget(target)}><Trash2 size={15} /></button></div>
         </article>)}</div>}
-        {addOpen && <form className="failover-add-target" onSubmit={add}><div className="failover-add-title"><strong>Add destination</strong><button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setAddOpen(false)} aria-label="Close"><X size={16} /></button></div><div className="failover-add-grid"><Field label="URL" htmlFor="new-target-url"><input id="new-target-url" className="input" type="url" required placeholder="https://backup.example.com" value={newTarget.url} onChange={(e) => setNewTarget((v) => ({ ...v, url: e.target.value }))} /></Field><Field label="Label" htmlFor="new-target-label"><input id="new-target-label" className="input" required maxLength={100} placeholder="Backup" value={newTarget.label} onChange={(e) => setNewTarget((v) => ({ ...v, label: e.target.value }))} /></Field><Field label="Priority" htmlFor="new-target-priority"><input id="new-target-priority" className="input" type="number" min="1" max="100" value={newTarget.priority} onChange={(e) => setNewTarget((v) => ({ ...v, priority: e.target.value }))} /></Field></div>{targetFormError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{targetFormError}</div>}<div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setAddOpen(false)}>Cancel</button><button type="submit" className="btn btn-primary btn-sm" disabled={addTarget.isPending}>{addTarget.isPending && <span className="spinner" />} Add destination</button></div></form>}
+        {addOpen && <form className="failover-add-target" onSubmit={add}><div className="failover-add-title"><strong>Add destination</strong><button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setAddOpen(false)} aria-label="Close"><X size={16} /></button></div><div className="failover-add-grid"><Field label="URL" htmlFor="new-target-url"><input id="new-target-url" className="input" type="url" required placeholder="https://backup.example.com" value={newTarget.url} onChange={(e) => setNewTarget((v) => ({ ...v, url: e.target.value }))} /></Field><Field label="Label" htmlFor="new-target-label"><input id="new-target-label" className="input" required maxLength={100} placeholder="Backup" value={newTarget.label} onChange={(e) => setNewTarget((v) => ({ ...v, label: e.target.value }))} /></Field><Field label="Priority" htmlFor="new-target-priority"><input id="new-target-priority" className="input" type="number" min="1" max="100" value={newTarget.priority} onChange={(e) => setNewTarget((v) => ({ ...v, priority: e.target.value }))} /></Field></div><label className="small muted row" style={{ gap: 8, alignItems: 'center' }}><input type="checkbox" checked={checkAfterAdd} onChange={(e) => setCheckAfterAdd(e.target.checked)} /> Run a deep health check immediately after adding</label>{targetFormError && <div className="failover-form-error" role="alert"><CircleAlert size={16} />{targetFormError}</div>}<div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setAddOpen(false)}>Cancel</button><button type="submit" className="btn btn-primary btn-sm" disabled={addTarget.isPending}>{addTarget.isPending && <span className="spinner" />} Add destination</button></div></form>}
       </section>
       <aside className="failover-side-stack">
         <section className="card failover-share-card"><span className="failover-kicker">Public failover link</span><h3>Share this route</h3><p>Visitors are sent to an enabled destination that has passed its latest health check and is not held by a Telegram report. If none qualify, the link fails closed.</p><div className="failover-copy-field"><Link2 size={15} /><input readOnly value={publicHref} aria-label="Public failover link" /><button type="button" onClick={copyLink} aria-label="Copy public link"><Copy size={15} /></button></div><a href={publicHref} target="_blank" rel="noreferrer" className="failover-open-link">Open public link <ExternalLink size={13} /></a></section>

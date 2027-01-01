@@ -1,12 +1,12 @@
-import { createHash, randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { db } from '../db.js';
 import { config, emailEnabled } from '../config.js';
-import { ApiError, badRequest, conflict } from '../lib/errors.js';
+import { ApiError, badRequest, conflict, notFound } from '../lib/errors.js';
 import { hasFailoverAccess } from '../plans.js';
 import { getAlertSettings, isOutgoingTelegramTokenUsed } from './domains.js';
 import { sendMail } from './mailer.js';
 import { TELEGRAM_TOKEN, escapeTelegram, sendTelegram } from './telegram.js';
-import { parsePageStatus, matchingPageTargets, applyPageStatus } from './telegramPageAutomation.js';
+import { parsePageStatus, matchingPageTargets, applyPageStatus, refreshGroupActiveTarget } from './telegramPageAutomation.js';
 
 const inFlight = new Set();
 const key = createHash('sha256').update('telegram-reports:v1\0' + config.jwtSecret).digest();
@@ -151,6 +151,385 @@ export function parseBlockReport(text) {
   return { domain, reason: `Reported blocked status by ${authority}`, country: /^komdigi$/i.test(authority) ? 'ID' : null };
 }
 
+const LEGACY_IGNORE_HOSTS = new Set([
+  't.me', 'telegram.org', 'bit.ly', 'tinyurl.com', 'komdigi.go.id',
+  'trust.id', 'kominfo.go.id', 'internetpositif.id', 'trustpositif.komdigi.go.id',
+]);
+
+function isValidReportDomain(raw) {
+  const domain = String(raw || '').toLowerCase().replace(/\.$/, '');
+  if (!domain || domain.length > 253 || !domain.includes('.') || /^\d+(?:\.\d+){3}$/.test(domain)) return '';
+  if (!domain.split('.').every((part) => part.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(part))) return '';
+  if (domain.endsWith('.local') || domain.endsWith('.internal') || domain.endsWith('.localhost')) return '';
+  return domain;
+}
+
+/**
+ * Broader legacy Komdigi / ISP block message parser used when autoBlockLegacy
+ * is enabled or by the instant webhook receiver. Handles markdown formatting,
+ * Komdigi Alert headers, "Internet Positif", "Trust+", "diblokir"/"terblokir",
+ * Nawala, and AduanKonten while ignoring informational/command spam.
+ */
+export function parseLegacyBlockAlert(text) {
+  if (typeof text !== 'string' || text.length > 4096) return null;
+  if (/^\s*\/[a-z0-9_]+/i.test(text)) return null;
+  const isBlockAlert = /(komdigi|kominfo|internet\s*positif|trust\s*\+?\s*positif|pemblokiran|diblokir|terblokir|blokir|blocked|shows\s+blocked|block\s*alert|nawala|aduankonten)/i.test(text);
+  if (!isBlockAlert) return null;
+
+  const clean = text.replace(/[*`_~[\]]/g, ' ').replace(/(https?:\/\/[^\s/]+)\//gi, '$1 ');
+  let candidate = null;
+  let country = null;
+
+  const patterns = [
+    /(?:domain\s+)([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\s+shows\s+blocked\s+status\s+by\s+([a-z0-9 ]{2,40})/i,
+    /([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\s+komdigi\s+alert/i,
+    /(?:domain|situs|link|url)?[:\s]+([a-z0-9][a-z0-9.-]*\.[a-z]{2,})[:\s]*(?:shows\s+blocked|is\s+(?:now\s+)?blocked|has\s+been\s+blocked|terblokir|diblokir|blokir|blocked)/i,
+    /(?:shows\s+blocked|block\s*alert|komdigi\s*alert|diblokir|terblokir|blokir|blocked|komdigi|internet\s*positif)[\s:—–-]+(?:domain|situs|link|url)?[:\s]+([a-z0-9][a-z0-9.-]*\.[a-z]{2,})/i,
+  ];
+  for (const re of patterns) {
+    const match = clean.match(re);
+    if (match?.[1]) {
+      const dom = isValidReportDomain(match[1]);
+      if (dom && !LEGACY_IGNORE_HOSTS.has(dom)) {
+        candidate = dom;
+        if (match[2] && /komdigi/i.test(match[2])) country = 'ID';
+        break;
+      }
+    }
+  }
+  if (!candidate) {
+    const all = clean.matchAll(/\b([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\b/gi);
+    for (const m of all) {
+      const dom = isValidReportDomain(m[1]);
+      if (dom && !LEGACY_IGNORE_HOSTS.has(dom)) {
+        candidate = dom;
+        break;
+      }
+    }
+  }
+  if (!candidate) return null;
+  if (!country && /(komdigi|kominfo|internet\s*positif|trust\s*\+?\s*positif|nawala|aduankonten|diblokir|terblokir)/i.test(text)) {
+    country = 'ID';
+  }
+  return {
+    domain: candidate,
+    reason: country === 'ID' ? 'Reported blocked by Komdigi / Indonesian ISP alert' : 'Reported blocked in Telegram alert',
+    country,
+    isBroadLegacy: true,
+  };
+}
+
+function appendWebhookLog(userId, chatId, eventType, domain, summary) {
+  db.prepare(`
+    INSERT INTO telegram_webhook_logs (user_id, chat_id, event_type, domain, summary, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(
+    userId,
+    chatId ? String(chatId).slice(0, 40) : null,
+    String(eventType || 'event').slice(0, 40),
+    domain ? String(domain).slice(0, 120) : null,
+    String(summary || '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 240),
+    Date.now(),
+  );
+  // Keep latest 50 logs per user
+  db.prepare(`
+    DELETE FROM telegram_webhook_logs
+    WHERE user_id = ? AND id NOT IN (
+      SELECT id FROM telegram_webhook_logs WHERE user_id = ? ORDER BY id DESC LIMIT 50
+    )
+  `).run(userId, userId);
+}
+
+function applyLegacyDomainBlock(userId, report) {
+  const targets = db.prepare(`
+    SELECT t.id, t.group_id, t.url, g.name
+    FROM rotation_targets t
+    JOIN rotation_groups g ON g.id = t.group_id
+    WHERE g.user_id = ?
+  `).all(userId).filter((target) => {
+    try { return new URL(target.url).hostname.toLowerCase().replace(/\.$/, '') === report.domain; }
+    catch { return false; }
+  });
+  if (!targets.length) return { matches: [], action: 'unmatched' };
+  const now = Date.now();
+  const update = db.prepare(`
+    UPDATE rotation_targets
+    SET telegram_unavailable = 1, telegram_reason = ?, telegram_reported_at = ?, updated_at = ?
+    WHERE id = ? AND group_id = ?
+  `);
+  for (const target of targets) {
+    update.run(report.reason.slice(0, 240), now, now, target.id, target.group_id);
+  }
+  for (const groupId of new Set(targets.map((t) => t.group_id))) {
+    refreshGroupActiveTarget(groupId);
+  }
+  return { matches: targets, action: 'marked_unavailable' };
+}
+
+function processIncomingMessage(current, msg, { useBroadLegacy = false } = {}) {
+  const senders = JSON.parse(current.sender_ids || '[]');
+  if (!msg || !Number.isSafeInteger(msg.message_id) || String(msg.chat?.id) !== current.source_group_id ||
+      !['group', 'supergroup', 'channel'].includes(msg.chat?.type) ||
+      String(msg.from?.id) === current.bot_id ||
+      (senders.length && (!msg.from?.id || msg.sender_chat || !senders.includes(String(msg.from.id))))) {
+    return null;
+  }
+  const text = msg.text || msg.caption;
+  const allowLegacyAuto = Boolean(current.auto_block_legacy) && Boolean(current.automatic_rotation) && senders.length > 0;
+  const report = parsePageStatus(text)
+    || parseBlockReport(text)
+    || ((useBroadLegacy || allowLegacyAuto) ? parseLegacyBlockAlert(text) : null);
+  if (!report) return null;
+
+  const matches = report.pageUrl
+    ? matchingPageTargets(current.user_id, report)
+    : db.prepare('SELECT DISTINCT g.name, t.url FROM rotation_targets t JOIN rotation_groups g ON g.id=t.group_id WHERE g.user_id=?')
+      .all(current.user_id)
+      .filter((target) => {
+        try { return new URL(target.url).hostname.toLowerCase().replace(/\.$/, '') === report.domain; }
+        catch { return false; }
+      });
+
+  const inserted = db.prepare(`
+    INSERT OR IGNORE INTO telegram_block_reports
+      (user_id, domain, reason, country, source_group_id, message_id, received_at, matched_groups, page_url, page_status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    current.user_id, report.domain, report.reason, report.country, current.source_group_id,
+    msg.message_id, Date.now(),
+    JSON.stringify([...new Set(matches.map((match) => match.name))]),
+    report.pageUrl || null, report.pageStatus || null,
+  );
+  if (!inserted.changes) return null;
+
+  let action = 'reported_only';
+  if (report.pageUrl) {
+    action = applyPageStatus(report, matches, Boolean(current.automatic_rotation) && senders.length > 0);
+  } else if (allowLegacyAuto) {
+    action = applyLegacyDomainBlock(current.user_id, report).action;
+  }
+  const id = Number(inserted.lastInsertRowid);
+  db.prepare('UPDATE telegram_block_reports SET action=? WHERE id=?').run(action, id);
+  return { report: { ...report, action }, id, matchCount: matches.length };
+}
+
+export function getTelegramExtras(userId) {
+  const row = receiver(userId);
+  const webhookUrl = `${config.appUrl.replace(/\/+$/, '')}/api/telegram-reports/webhook/${userId}`;
+  const logs = db.prepare('SELECT id, chat_id, event_type, domain, summary, created_at FROM telegram_webhook_logs WHERE user_id=? ORDER BY id DESC LIMIT 30')
+    .all(userId)
+    .map((l) => ({
+      id: l.id,
+      chatId: l.chat_id,
+      eventType: l.event_type,
+      domain: l.domain,
+      summary: l.summary,
+      createdAt: iso(l.created_at),
+    }));
+  return {
+    autoBlockLegacy: Boolean(row?.auto_block_legacy),
+    webhookEnabled: Boolean(row?.webhook_enabled),
+    webhookSecretSet: Boolean(row?.webhook_secret_cipher),
+    webhookUrl,
+    notifyOnRecovery: row ? Boolean(row.notify_on_recovery) : true,
+    notifyOnBlocked: row ? Boolean(row.notify_on_blocked) : true,
+    alertsBaselined: Boolean(row?.alerts_baselined),
+    webhookLogs: logs,
+  };
+}
+
+export function saveTelegramExtras(userId, input) {
+  if (!eligible(userId)) throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Active Pro access is required.');
+  const current = receiver(userId);
+  if (!current) {
+    throw badRequest('Save your receiving bot settings first before changing extra automation options.', 'RECEIVER_REQUIRED');
+  }
+  const autoBlockLegacy = input.autoBlockLegacy ?? Boolean(current.auto_block_legacy);
+  const notifyOnRecovery = input.notifyOnRecovery ?? Boolean(current.notify_on_recovery);
+  const notifyOnBlocked = input.notifyOnBlocked ?? Boolean(current.notify_on_blocked);
+  if (autoBlockLegacy && (!current.automatic_rotation || JSON.parse(current.sender_ids || '[]').length === 0)) {
+    throw badRequest('Turn on automatic switching and add at least one trusted sender ID before enabling legacy Komdigi auto-hold.', 'TRUSTED_SENDER_REQUIRED');
+  }
+  db.prepare(`
+    UPDATE telegram_report_receivers
+    SET auto_block_legacy=?, notify_on_recovery=?, notify_on_blocked=?
+    WHERE user_id=?
+  `).run(autoBlockLegacy ? 1 : 0, notifyOnRecovery ? 1 : 0, notifyOnBlocked ? 1 : 0, userId);
+  return getTelegramExtras(userId);
+}
+
+export async function setupTelegramWebhook(userId) {
+  if (!eligible(userId)) throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Active Pro access is required.');
+  const current = receiver(userId);
+  if (!current?.token_cipher) {
+    throw badRequest('Configure and save your receiving bot token first.', 'BOT_TOKEN_REQUIRED');
+  }
+  const webhookUrl = `${config.appUrl.replace(/\/+$/, '')}/api/telegram-reports/webhook/${userId}`;
+  if (!/^https:\/\//i.test(webhookUrl)) {
+    throw badRequest('Telegram webhooks require an HTTPS APP_URL. Link a domain with HTTPS first, or keep using polling.', 'HTTPS_REQUIRED');
+  }
+  const token = decrypt(current.token_cipher);
+  const secret = randomBytes(24).toString('hex');
+  await call(token, 'setWebhook', {
+    url: webhookUrl,
+    secret_token: secret,
+    allowed_updates: ['message', 'channel_post', 'my_chat_member'],
+  });
+  db.prepare(`
+    UPDATE telegram_report_receivers
+    SET webhook_enabled=1, webhook_secret_hash=?, webhook_secret_cipher=?, enabled=1, last_error=NULL
+    WHERE user_id=?
+  `).run(hash(secret), encrypt(secret), userId);
+  appendWebhookLog(userId, current.source_group_id, 'webhook_enabled', null, `Webhook registered at ${webhookUrl}`);
+  return getTelegramExtras(userId);
+}
+
+export async function disableTelegramWebhook(userId) {
+  if (!eligible(userId)) throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Active Pro access is required.');
+  const current = receiver(userId);
+  if (!current) return getTelegramExtras(userId);
+  if (current.webhook_enabled && current.token_cipher) {
+    try {
+      await call(decrypt(current.token_cipher), 'deleteWebhook', {});
+    } catch { /* Still disable locally so user isn't stuck if bot token was revoked */ }
+  }
+  db.prepare('UPDATE telegram_report_receivers SET webhook_enabled=0, webhook_secret_hash=NULL, webhook_secret_cipher=NULL WHERE user_id=?').run(userId);
+  appendWebhookLog(userId, current.source_group_id, 'webhook_disabled', null, 'Webhook disabled; polling mode available again');
+  return getTelegramExtras(userId);
+}
+
+export function verifyWebhookSecret(userId, incomingHeader) {
+  const current = receiver(userId);
+  if (!current || !current.webhook_enabled || !current.webhook_secret_hash) return false;
+  if (typeof incomingHeader !== 'string' || !incomingHeader) return false;
+  const incomingHash = Buffer.from(hash(incomingHeader), 'utf8');
+  const storedHash = Buffer.from(current.webhook_secret_hash, 'utf8');
+  if (incomingHash.length !== storedHash.length) return false;
+  return timingSafeEqual(incomingHash, storedHash);
+}
+
+export async function handleTelegramWebhookUpdate(userId, update) {
+  const current = receiver(userId);
+  if (!current || !current.webhook_enabled || !eligible(userId)) return { ok: false, ignored: true };
+
+  if (update?.my_chat_member?.chat?.id) {
+    const mcId = String(update.my_chat_member.chat.id);
+    const mcTitle = String(update.my_chat_member.chat.title || 'Telegram Chat');
+    appendWebhookLog(userId, mcId, 'group_joined', null, `Bot membership updated in "${mcTitle}"`);
+    return { ok: true, event: 'group_joined' };
+  }
+
+  const msg = update?.message || update?.channel_post;
+  if (!msg) return { ok: true, ignored: true };
+  const chatId = String(msg.chat?.id || '');
+  const chatTitle = String(msg.chat?.title || '');
+  const text = String(msg.text || msg.caption || '');
+
+  // Built-in /id or /chatid helper command
+  if (/^\s*\/(?:chatid|id)(?:@[a-z0-9_]+)?\s*$/i.test(text)) {
+    appendWebhookLog(userId, chatId, 'chat_id_lookup', null, `Group "${chatTitle || chatId}" requested /id`);
+    try {
+      const token = decrypt(current.token_cipher);
+      const html = `🆔 <b>Group Chat ID:</b> <code>${escapeTelegram(chatId)}</code>`
+        + (chatTitle ? `\n📌 <b>Group:</b> ${escapeTelegram(chatTitle)}` : '')
+        + '\n\nCopy this Chat ID into your PDF Genius AI Telegram settings.';
+      await sendTelegram({ token, chatId, header: html, entries: [] });
+    } catch { /* ignore send errors on helper command */ }
+    return { ok: true, event: 'chat_id_lookup' };
+  }
+
+  // Never parse messages from the outgoing alert chat as incoming block alerts
+  const outgoing = getAlertSettings(userId);
+  if (outgoing.telegramChatId && chatId === String(outgoing.telegramChatId) && chatId !== current.source_group_id) {
+    return { ok: true, ignored: true };
+  }
+
+  let processed = null;
+  db.transaction(() => {
+    const fresh = receiver(userId);
+    if (!fresh?.webhook_enabled || !eligible(userId)) return;
+    processed = processIncomingMessage(fresh, msg, { useBroadLegacy: true });
+    db.prepare('UPDATE telegram_report_receivers SET last_polled_at=?, last_error=NULL WHERE user_id=?')
+      .run(Date.now(), userId);
+  }).immediate();
+
+  if (processed) {
+    appendWebhookLog(
+      userId,
+      chatId,
+      processed.report.action,
+      processed.report.domain,
+      `${processed.report.action}: ${processed.report.reason} (${processed.matchCount} match(es))`,
+    );
+    try { await notifyReport(userId, processed.report, processed.id); }
+    catch { db.prepare("UPDATE telegram_block_reports SET alert_status='failed' WHERE id=?").run(processed.id); }
+    return { ok: true, imported: 1, action: processed.report.action };
+  }
+  return { ok: true, imported: 0 };
+}
+
+export async function sendTelegramTestAlert(userId) {
+  if (!eligible(userId)) throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Active Pro access is required.');
+  const prefs = getAlertSettings(userId);
+  if (!prefs.telegramToken || !prefs.telegramChatId) {
+    throw badRequest('Configure your outgoing Telegram bot token and chat ID under Domain alerts first.', 'TELEGRAM_ALERTS_NOT_CONFIGURED');
+  }
+  const res = await sendTelegram({
+    token: prefs.telegramToken,
+    chatId: prefs.telegramChatId,
+    header: '✅ <b>PDF Genius AI — Test Alert</b>',
+    entries: ['Your outgoing Telegram failover &amp; block alert channel is working properly.'],
+  });
+  if (!res.ok) throw new ApiError(502, 'TELEGRAM_REJECTED', res.error || 'Could not deliver test alert.');
+  return { ok: true, sentAt: new Date().toISOString() };
+}
+
+export async function sendCurrentDownReport(userId) {
+  if (!eligible(userId)) throw new ApiError(403, 'FAILOVER_PRO_REQUIRED', 'Active Pro access is required.');
+  const prefs = getAlertSettings(userId);
+  if (!prefs.telegramToken || !prefs.telegramChatId) {
+    throw badRequest('Configure your outgoing Telegram bot token and chat ID under Domain alerts first.', 'TELEGRAM_ALERTS_NOT_CONFIGURED');
+  }
+  const groups = db.prepare('SELECT id, name, slug, enabled, active_target_id FROM rotation_groups WHERE user_id=? ORDER BY id').all(userId);
+  const downEntries = [];
+  let totalDown = 0;
+
+  for (const grp of groups) {
+    const targets = db.prepare('SELECT id, label, url, enabled, health, last_error, telegram_unavailable, telegram_reason FROM rotation_targets WHERE group_id=? ORDER BY priority, id').all(grp.id);
+    const broken = targets.filter((t) => t.enabled && (t.health === 'unhealthy' || t.telegram_unavailable));
+    const working = targets.filter((t) => t.enabled && t.health === 'healthy' && !t.telegram_unavailable);
+    if (!broken.length) continue;
+    totalDown += broken.length;
+    const lines = broken.map((t) => {
+      const reason = t.telegram_unavailable
+        ? `Held: ${t.telegram_reason || 'Reported unavailable'}`
+        : (t.last_error || 'Unhealthy');
+      return `• ${escapeTelegram(t.label)} (<code>${escapeTelegram(t.url)}</code>) — ${escapeTelegram(reason)}`;
+    });
+    const backupLine = working.length
+      ? `✅ Serving backup: <b>${escapeTelegram(working[0].label)}</b> (${working.length} healthy)`
+      : '🚨 <b>0 WORKING BACKUPS LEFT!</b>';
+    downEntries.push(`<b>${escapeTelegram(grp.name)}</b> (/r/${escapeTelegram(grp.slug)})\n${lines.join('\n')}\n${backupLine}`);
+  }
+
+  // Mark alerts baselined on first manual down report so future alerts focus on new transitions
+  if (receiver(userId)) {
+    db.prepare('UPDATE telegram_report_receivers SET alerts_baselined=1 WHERE user_id=?').run(userId);
+  }
+
+  const header = totalDown > 0
+    ? `⚠️ <b>Current Down / Held Report (${totalDown} destination${totalDown === 1 ? '' : 's'})</b>`
+    : '✅ <b>Current Down Report — All enabled destinations are healthy</b>';
+  const res = await sendTelegram({
+    token: prefs.telegramToken,
+    chatId: prefs.telegramChatId,
+    header,
+    entries: downEntries,
+  });
+  if (!res.ok) throw new ApiError(502, 'TELEGRAM_REJECTED', res.error || 'Could not send down report.');
+  return { ok: true, downCount: totalDown, groupCount: downEntries.length, sentAt: new Date().toISOString() };
+}
+
 export function listTelegramReports(userId) {
   return db.prepare('SELECT * FROM telegram_block_reports WHERE user_id = ? ORDER BY id DESC LIMIT 100')
     .all(userId).map((row) => ({
@@ -200,28 +579,8 @@ export async function pollTelegramReports(userId) {
         if (!Number.isSafeInteger(update.update_id) || update.update_id < offset) continue;
         offset = update.update_id + 1;
         const msg = update.message;
-        if (!msg || !Number.isSafeInteger(msg.message_id) || String(msg.chat?.id) !== current.source_group_id ||
-            !['group', 'supergroup'].includes(msg.chat?.type) || String(msg.from?.id) === current.bot_id ||
-            (senders.length && (!msg.from?.id || msg.sender_chat || !senders.includes(String(msg.from.id))))) continue;
-        const report = parsePageStatus(msg.text || msg.caption) || parseBlockReport(msg.text || msg.caption);
-        if (!report) continue;
-        const matches = report.pageUrl ? matchingPageTargets(userId, report) : db.prepare(`
-          SELECT DISTINCT g.name, t.url FROM rotation_targets t JOIN rotation_groups g ON g.id=t.group_id WHERE g.user_id=?
-        `).all(userId).filter((target) => new URL(target.url).hostname.toLowerCase().replace(/\.$/, '') === report.domain);
-        const inserted = db.prepare(`
-          INSERT OR IGNORE INTO telegram_block_reports
-            (user_id, domain, reason, country, source_group_id, message_id, received_at, matched_groups, page_url, page_status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(userId, report.domain, report.reason, report.country, current.source_group_id, msg.message_id, Date.now(),
-          JSON.stringify([...new Set(matches.map((match) => match.name))]), report.pageUrl || null, report.pageStatus || null);
-        if (inserted.changes) {
-          const action = report.pageUrl
-            ? applyPageStatus(report, matches, Boolean(current.automatic_rotation) && senders.length > 0)
-            : 'reported_only';
-          const id = Number(inserted.lastInsertRowid);
-          db.prepare('UPDATE telegram_block_reports SET action=? WHERE id=?').run(action, id);
-          imported.push({ report: { ...report, action }, id });
-        }
+        const processed = processIncomingMessage(current, msg);
+        if (processed) imported.push(processed);
       }
       db.prepare('UPDATE telegram_report_receivers SET update_offset=?, last_polled_at=?, last_error=NULL WHERE user_id=? AND revision=?')
         .run(offset, Date.now(), userId, snapshot.revision);
@@ -245,7 +604,7 @@ export async function runTelegramReportMonitor() {
   if (running) return;
   running = true;
   try {
-    const rows = db.prepare('SELECT user_id FROM telegram_report_receivers WHERE enabled=1').all();
+    const rows = db.prepare('SELECT user_id FROM telegram_report_receivers WHERE enabled=1 AND webhook_enabled=0').all();
     for (const row of rows) {
       if (!eligible(row.user_id)) continue;
       try { await pollTelegramReports(row.user_id); } catch { /* Safe error is persisted, not logged with credentials. */ }

@@ -1,4 +1,5 @@
 import express from 'express';
+import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import {
   SaveTelegramReportSettingsBody, GetTelegramReportSettingsResponse,
@@ -10,7 +11,8 @@ import { asyncHandler, ApiError } from '../lib/errors.js';
 import { config } from '../config.js';
 import {
   getTelegramReportSettings, saveTelegramReportSettings, disconnectTelegramReports,
-  listTelegramReports, pollTelegramReports,
+  listTelegramReports, pollTelegramReports, getTelegramExtras, saveTelegramExtras,
+  setupTelegramWebhook, disableTelegramWebhook, sendTelegramTestAlert, sendCurrentDownReport,
 } from '../services/telegramReports.js';
 
 export const telegramReportsRouter = express.Router();
@@ -26,6 +28,11 @@ const limited = rateLimit({
   validate: { keyGeneratorIpFallback: false },
   handler: (req, res, next) => next(new ApiError(429, 'RATE_LIMITED', 'Wait a minute before checking or saving again.')),
 });
+const ExtrasBody = z.object({
+  autoBlockLegacy: z.boolean().optional(),
+  notifyOnRecovery: z.boolean().optional(),
+  notifyOnBlocked: z.boolean().optional(),
+});
 telegramReportsRouter.get('/settings', (req, res) =>
   res.json(GetTelegramReportSettingsResponse.parse(getTelegramReportSettings(req.user.id))));
 telegramReportsRouter.put('/settings', requireVerified, limited, asyncHandler(async (req, res) => {
@@ -36,6 +43,19 @@ telegramReportsRouter.delete('/settings', (req, res) => {
   disconnectTelegramReports(req.user.id);
   res.status(204).end();
 });
+telegramReportsRouter.get('/extras', (req, res) => res.json(getTelegramExtras(req.user.id)));
+telegramReportsRouter.put('/extras', requireVerified, limited, (req, res) => {
+  const data = ExtrasBody.parse(req.body);
+  res.json(saveTelegramExtras(req.user.id, data));
+});
+telegramReportsRouter.post('/webhook/setup', requireVerified, limited, asyncHandler(async (req, res) =>
+  res.json(await setupTelegramWebhook(req.user.id))));
+telegramReportsRouter.post('/webhook/disable', requireVerified, limited, asyncHandler(async (req, res) =>
+  res.json(await disableTelegramWebhook(req.user.id))));
+telegramReportsRouter.post('/send-test', limited, asyncHandler(async (req, res) =>
+  res.json(await sendTelegramTestAlert(req.user.id))));
+telegramReportsRouter.post('/send-down-report', limited, asyncHandler(async (req, res) =>
+  res.json(await sendCurrentDownReport(req.user.id))));
 telegramReportsRouter.get('/', (req, res) =>
   res.json(ListTelegramReportsResponse.parse(listTelegramReports(req.user.id))));
 telegramReportsRouter.post('/check', limited, asyncHandler(async (req, res) =>

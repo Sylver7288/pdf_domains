@@ -282,7 +282,16 @@ CREATE INDEX IF NOT EXISTS idx_telegram_reports_owner ON telegram_block_reports(
 `);
 
 for (const [table, columns] of [
-  ['telegram_report_receivers', [['automatic_rotation', 'INTEGER NOT NULL DEFAULT 0']]],
+  ['telegram_report_receivers', [
+    ['automatic_rotation', 'INTEGER NOT NULL DEFAULT 0'],
+    ['auto_block_legacy', 'INTEGER NOT NULL DEFAULT 0'],
+    ['webhook_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['webhook_secret_hash', 'TEXT'],
+    ['webhook_secret_cipher', 'TEXT'],
+    ['notify_on_recovery', 'INTEGER NOT NULL DEFAULT 1'],
+    ['notify_on_blocked', 'INTEGER NOT NULL DEFAULT 1'],
+    ['alerts_baselined', 'INTEGER NOT NULL DEFAULT 0'],
+  ]],
   ['telegram_block_reports', [['page_url', 'TEXT'], ['page_status', 'TEXT'], ['action', "TEXT NOT NULL DEFAULT 'reported_only'"]]],
   ['rotation_targets', [['telegram_unavailable', 'INTEGER NOT NULL DEFAULT 0'], ['telegram_reason', 'TEXT'], ['telegram_reported_at', 'INTEGER']]],
 ]) {
@@ -291,6 +300,19 @@ for (const [table, columns] of [
     if (!existing.some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
 }
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS telegram_webhook_logs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  chat_id    TEXT,
+  event_type TEXT    NOT NULL,
+  domain     TEXT,
+  summary    TEXT    NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tg_webhook_logs_user ON telegram_webhook_logs(user_id, id DESC);
+`);
 
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email_verified')) {
   db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');

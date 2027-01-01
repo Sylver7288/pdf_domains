@@ -10,6 +10,7 @@ import { hasFailoverAccess, limitsFor } from '../plans.js';
 import { getAlertSettings } from './domains.js';
 import { sendMail } from './mailer.js';
 import { escapeTelegram, sendTelegram } from './telegram.js';
+import { classifyHttpResponse, classifyTransportError, dohLookupCheck } from './healthClassifier.js';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors.js';
 
 export function assertFailoverAccess(user) {
@@ -108,7 +109,7 @@ async function resolvePublicAddress(hostname) {
   return records[0];
 }
 
-function requestStatus(url, method, address) {
+function requestStatus(url, method, address, { readBody = false } = {}) {
   const transport = url.protocol === 'https:' ? https : http;
   return new Promise((resolve) => {
     const req = transport.request(url, {
@@ -117,7 +118,7 @@ function requestStatus(url, method, address) {
         'user-agent': 'PDF-Genius-Domain-Failover/1.0',
         accept: '*/*',
         connection: 'close',
-        ...(method === 'GET' ? { range: 'bytes=0-0' } : {}),
+        ...(method === 'GET' && !readBody ? { range: 'bytes=0-0' } : {}),
       },
       lookup: (_hostname, options, callback) => {
         if (options?.all) callback(null, [address]);
@@ -125,34 +126,92 @@ function requestStatus(url, method, address) {
       },
     }, (res) => {
       const status = res.statusCode || 0;
-      resolve({ status });
-      res.destroy();
+      const headers = res.headers || {};
+      const location = String(headers.location || '');
+      const isRealStream = typeof res.on === 'function';
+      if (!readBody || !isRealStream) {
+        resolve({ status, headers, location, body: '', bodyRead: false, isRealStream });
+        res.destroy();
+        return;
+      }
+      let body = '';
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve({ status, headers, location, body, bodyRead: true, isRealStream: true });
+      };
+      if (typeof res.setEncoding === 'function') res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        body += chunk;
+        if (body.length >= 8192) {
+          finish();
+          res.destroy();
+        }
+      });
+      res.on('end', finish);
+      res.on('close', finish);
+      res.on('error', finish);
     });
     req.setTimeout(CHECK_TIMEOUT_MS, () => req.destroy(new Error('Target check timed out.')));
     req.on('error', (error) => {
-      resolve({ error: error?.message === 'Target check timed out.' ? error.message : 'The target could not be reached.' });
+      resolve({ error: classifyTransportError(error), headers: {}, location: '', body: '', bodyRead: false, isRealStream: false });
     });
     req.end();
   });
 }
 
-async function checkTarget(urlValue) {
+async function runSingleCheck(urlValue, { deepCheck = false, fetchImpl = globalThis.fetch } = {}) {
   const startedAt = Date.now();
   try {
     const normalized = normalizeTargetUrl(urlValue);
     const url = new URL(normalized);
+    if (deepCheck) {
+      const doh = await dohLookupCheck(url.hostname, { fetchImpl });
+      if (doh.status === 'expired' || doh.status === 'nxdomain' || doh.status === 'servfail') {
+        return {
+          health: 'unhealthy',
+          httpStatus: null,
+          responseTimeMs: Math.max(0, Date.now() - startedAt),
+          error: clampText(doh.reason || 'The target hostname could not be resolved.'),
+        };
+      }
+    }
     const address = await resolvePublicAddress(url.hostname);
     let response = await requestStatus(url, 'HEAD', address);
     if (response.status === 405 || response.status === 501) {
-      response = await requestStatus(url, 'GET', address);
+      response = await requestStatus(url, 'GET', address, { readBody: false });
+    } else if (
+      response.isRealStream &&
+      (deepCheck || response.status === 200 || response.status === 403)
+    ) {
+      // Real HTTP responses get a lightweight GET body read (first 8KB) for ISP block,
+      // stopped aaPanel/nginx, Cloudflare 10xx, parked, blank, and bare 403 detection.
+      const inspected = await requestStatus(url, 'GET', address, { readBody: true });
+      if (inspected.status > 0) response = inspected;
     }
-    const healthy = response.status >= 200 && response.status < 400 ||
-      response.status === 401 || response.status === 403 || response.status === 429;
+
+    if (response.error) {
+      return {
+        health: 'unhealthy',
+        httpStatus: response.status || null,
+        responseTimeMs: Math.max(0, Date.now() - startedAt),
+        error: clampText(response.error),
+      };
+    }
+
+    const classified = classifyHttpResponse({
+      status: response.status,
+      location: response.location,
+      headers: response.headers,
+      body: response.body,
+      bodyRead: response.bodyRead,
+    });
     return {
-      health: healthy ? 'healthy' : 'unhealthy',
+      health: classified.health,
       httpStatus: response.status || null,
       responseTimeMs: Math.max(0, Date.now() - startedAt),
-      error: response.error ? clampText(response.error) : healthy ? null : 'The target returned an unsuccessful HTTP status.',
+      error: classified.reason ? clampText(classified.reason) : null,
     };
   } catch (error) {
     return {
@@ -162,6 +221,13 @@ async function checkTarget(urlValue) {
       error: clampText(error?.message || 'The target could not be checked.'),
     };
   }
+}
+
+async function checkTarget(urlValue, { retry = false, deepCheck = false, fetchImpl = globalThis.fetch } = {}) {
+  const first = await runSingleCheck(urlValue, { deepCheck, fetchImpl });
+  if (!retry || first.health === 'healthy') return first;
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  return await runSingleCheck(urlValue, { deepCheck, fetchImpl });
 }
 
 function targetView(row) {
@@ -311,11 +377,24 @@ async function notifyTransitions(group, userId, transitions, activeTargetId) {
   if (!transitions.length) return;
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user || user.status !== 'active') return;
+  const receiverPrefs = db.prepare('SELECT notify_on_recovery, notify_on_blocked FROM telegram_report_receivers WHERE user_id = ?').get(userId);
+  const allowRecovery = receiverPrefs ? Boolean(receiverPrefs.notify_on_recovery) : true;
+  const allowBlocked = receiverPrefs ? Boolean(receiverPrefs.notify_on_blocked) : true;
+  const filtered = transitions.filter(({ to }) => (to === 'healthy' ? allowRecovery : allowBlocked));
+  if (!filtered.length) return;
+
   const settings = getAlertSettings(userId);
-  const active = db.prepare('SELECT label, url FROM rotation_targets WHERE id = ?').get(activeTargetId);
-  const entries = transitions.map(({ target, from, to }) =>
-    `${target.label} (${target.url}) changed from ${from} to ${to}.`);
-  if (active) entries.push(`Current healthy destination: ${active.label} (${active.url}).`);
+  const active = activeTargetId != null
+    ? db.prepare('SELECT label, url FROM rotation_targets WHERE id = ?').get(activeTargetId)
+    : null;
+  const entries = filtered.map(({ target, from, to }) => {
+    const reason = target.last_error && to === 'unhealthy' ? ` — ${clampText(target.last_error, 140)}` : '';
+    return `${target.label} (${target.url}) changed from ${from} to ${to}${reason}.`;
+  });
+  const backupSummary = active
+    ? `Current healthy destination: ${active.label} (${active.url}).`
+    : 'WARNING: 0 WORKING BACKUPS LEFT! This failover link is currently failing closed.';
+  entries.push(backupSummary);
   const pageUrl = `${config.appUrl}/domains/failover/${group.id}`;
   if (settings.emailEnabled && emailEnabled() && (!config.mail.requireVerification || user.email_verified)) {
     const safeName = clampText(group.name, 100).replace(/[\r\n]/g, ' ');
@@ -342,7 +421,7 @@ async function notifyTransitions(group, userId, transitions, activeTargetId) {
   }
 }
 
-export async function checkRotationGroup(groupId, userId, { notify = true } = {}) {
+export async function checkRotationGroup(groupId, userId, { notify = true, retry = false, deepCheck = false } = {}) {
   const initialGroup = getRotationGroup(groupId, userId);
   assertFailoverAccess(db.prepare('SELECT plan, role FROM users WHERE id = ?').get(userId));
   const targetRows = db.prepare(
@@ -350,7 +429,7 @@ export async function checkRotationGroup(groupId, userId, { notify = true } = {}
   ).all(groupId);
   const results = await Promise.all(targetRows.map(async (target) => ({
     target,
-    result: await checkTarget(target.url),
+    result: await checkTarget(target.url, { retry, deepCheck }),
   })));
   const now = Date.now();
   const transitions = [];
@@ -375,7 +454,7 @@ export async function checkRotationGroup(groupId, userId, { notify = true } = {}
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(groupId, target.id, userId, target.url, result.health, result.httpStatus, result.responseTimeMs, result.error, now);
       if (notify && previousHealth !== 'unknown' && previousHealth !== result.health) {
-        transitions.push({ target: { ...current, label: current.label, url: current.url }, from: previousHealth, to: result.health });
+        transitions.push({ target: { ...current, label: current.label, url: current.url, last_error: result.error }, from: previousHealth, to: result.health });
       }
     }
     const refreshedTargets = db.prepare('SELECT * FROM rotation_targets WHERE group_id = ? ORDER BY priority, id').all(groupId);
@@ -412,7 +491,7 @@ export async function runRotationMonitor({ now = Date.now() } = {}) {
       const interval = group.role === 'admin' ? 5 : limitsFor(group.plan).failoverCheckIntervalMinutes;
       if (group.last_checked_at && now - Number(group.last_checked_at) < interval * MINUTE) continue;
       try {
-        await checkRotationGroup(Number(group.id), Number(group.user_id));
+        await checkRotationGroup(Number(group.id), Number(group.user_id), { retry: true });
         checkedGroups++;
       } catch (error) {
         logger.error({ err: error, groupId: group.id }, 'Scheduled failover health check failed');

@@ -20,6 +20,7 @@ import { adminRouter } from './routes/admin.js';
 import { domainsRouter } from './routes/domains.js';
 import { rotationsRouter } from './routes/rotations.js';
 import { regionalChecksRouter } from './routes/regionalChecks.js';
+import { handleTelegramWebhookUpdate, verifyWebhookSecret } from './services/telegramReports.js';
 
 export function createApp() {
   const app = express();
@@ -36,6 +37,20 @@ export function createApp() {
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
+
+  // Instant Telegram webhook receiver (authenticated by X-Telegram-Bot-Api-Secret-Token, before CSRF guard).
+  app.post('/api/telegram-reports/webhook/:userId', (req, res) => {
+    const userId = Number(req.params.userId);
+    if (!Number.isInteger(userId) || userId <= 0) return res.status(403).json({ ok: false });
+    if (!verifyWebhookSecret(userId, req.get('x-telegram-bot-api-secret-token'))) {
+      return res.status(403).json({ ok: false });
+    }
+    res.status(200).json({ ok: true });
+    const update = req.body;
+    setImmediate(() => {
+      void handleTelegramWebhookUpdate(userId, update).catch(() => {});
+    });
+  });
 
   const api = express.Router();
   api.use(csrfGuard);

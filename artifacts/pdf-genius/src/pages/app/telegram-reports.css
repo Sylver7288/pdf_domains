@@ -54,3 +54,13 @@
 .tg-action-unmatched, .tg-action-automation_disabled { background: rgba(196,140,40,.15); color: #8a5f12; }
 .tg-page-down { background: rgba(194,69,59,.12); color: #a3362d; }
 .tg-page-up { background: rgba(47,158,107,.13); color: #23794f; }
+.tg-extras-card { margin-bottom: 1.25rem; }
+.tg-extras-body { padding: 1.25rem 1.4rem; display: grid; gap: 1rem; }
+.tg-extras-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.tg-extras-col { display: grid; gap: .75rem; }
+.tg-extras-panel { padding: .9rem 1rem; border: 1px solid var(--border, rgba(0,0,0,.12)); border-radius: 12px; background: var(--surface-2, rgba(0,0,0,.02)); }
+.tg-webhook-logs { border-top: 1px solid var(--border, rgba(0,0,0,.1)); padding-top: .8rem; }
+.tg-webhook-logs ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
+.tg-webhook-logs li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .45rem .6rem; border-radius: 8px; background: var(--surface-2, rgba(0,0,0,.02)); }
+.tg-webhook-logs li time { margin-left: auto; }
+@media (max-width: 768px) { .tg-extras-grid { grid-template-columns: 1fr; } }

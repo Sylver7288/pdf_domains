@@ -8,24 +8,43 @@ const MAX_LEN = 4000; // Telegram's hard limit is 4096 characters per message
 
 export const escapeTelegram = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
-async function call(token, method, body) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    const res = await fetch(config.domains.telegramApiBase + '/bot' + token + '/' + method, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!data.ok) return { ok: false, error: 'Telegram said: ' + String(data.description || 'HTTP ' + res.status).slice(0, 200) };
-    return { ok: true, result: data.result };
-  } catch (e) {
-    return { ok: false, error: e?.name === 'AbortError' ? 'Telegram took too long to answer.' : 'Could not reach Telegram.' };
-  } finally {
-    clearTimeout(timer);
+async function call(token, method, body, { retry = false } = {}) {
+  const attempt = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(config.domains.telegramApiBase + '/bot' + token + '/' + method, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok) {
+        return {
+          ok: false,
+          retryable: res.status >= 500 || res.status === 429,
+          error: 'Telegram said: ' + String(data.description || 'HTTP ' + res.status).slice(0, 200),
+        };
+      }
+      return { ok: true, result: data.result };
+    } catch (e) {
+      return {
+        ok: false,
+        retryable: true,
+        error: e?.name === 'AbortError' ? 'Telegram took too long to answer.' : 'Could not reach Telegram.',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let res = await attempt();
+  if (!res.ok && retry && res.retryable) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    res = await attempt();
   }
+  return { ok: res.ok, ...(res.ok ? { result: res.result } : { error: res.error }) };
 }
 
 /** Checks a bot token. Returns { ok, botName } or { ok: false, error }. */
@@ -53,7 +72,7 @@ export async function sendTelegram({ token, chatId, header, entries = [] }) {
   messages.push(current);
 
   for (const text of messages) {
-    const r = await call(token, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true });
+    const r = await call(token, 'sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }, { retry: true });
     if (!r.ok) return r;
   }
   return { ok: true };
