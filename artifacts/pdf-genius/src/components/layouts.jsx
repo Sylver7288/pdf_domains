@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FolderOpen, History, CreditCard, UserCircle, ShieldCheck, LogOut, Menu, X, Crown, Users,
-  Receipt, Activity, Settings, BarChart3, ArrowLeft, Lock, Globe, BellRing, ShieldAlert,
+  Receipt, Activity, Settings, BarChart3, ArrowLeft, Lock, Globe, BellRing, ShieldAlert, ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useConfig } from '../context/AppContext.jsx';
@@ -224,6 +224,64 @@ function SideLink({ to, icon: Icon, children, end, pill }) {
   );
 }
 
+const SIDEBAR_PREFS_KEY = 'sidebar-sections-v1';
+
+function readSidebarPrefs() {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_PREFS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function SideSection({ id, label, prefixes = [], children, defaultOpen = false, style }) {
+  const { pathname } = useLocation();
+  const isActiveSection = prefixes.some((p) => pathname === p || pathname.startsWith(p.endsWith('/') ? p : `${p}/`));
+  const [open, setOpen] = useState(() => {
+    const prefs = readSidebarPrefs();
+    if (typeof prefs[id] === 'boolean') return prefs[id];
+    return defaultOpen || isActiveSection;
+  });
+
+  useEffect(() => {
+    if (isActiveSection) setOpen(true);
+  }, [isActiveSection]);
+
+  const toggle = () => {
+    setOpen((prev) => {
+      const next = !prev;
+      try {
+        const prefs = readSidebarPrefs();
+        prefs[id] = next;
+        window.localStorage.setItem(SIDEBAR_PREFS_KEY, JSON.stringify(prefs));
+      } catch { /* ignore storage errors */ }
+      return next;
+    });
+  };
+
+  return (
+    <div className="sidebar-section" style={style}>
+      <button
+        type="button"
+        className={'sidebar-label sidebar-toggle' + (isActiveSection ? ' has-active' : '')}
+        aria-expanded={open}
+        aria-controls={`sidebar-group-${id}`}
+        onClick={toggle}
+      >
+        <span>{label}</span>
+        <ChevronDown className={'sidebar-chevron' + (open ? ' is-open' : '')} size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div id={`sidebar-group-${id}`} className="sidebar-group">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Shell({ sidebar, admin }) {
   const [open, setOpen] = useState(false);
   const location = useLocation();
@@ -310,36 +368,31 @@ export function AppLayout() {
           <Logo to="/dashboard" />
           <nav aria-label="App">
             <SideLink to="/dashboard" icon={LayoutDashboard} end>Dashboard</SideLink>
-            <div className="sidebar-section">
-              <div className="sidebar-label">PDF tools</div>
+            <SideSection id="pdf-tools" label="PDF tools" prefixes={['/tools']}>
               {TOOLS.map((t) => (
                 <SideLink key={t.slug} to={`/tools/${t.slug}`} icon={t.icon}>{t.name}</SideLink>
               ))}
-            </div>
-            <div className="sidebar-section">
-              <div className="sidebar-label">AI assistant</div>
+            </SideSection>
+            <SideSection id="ai-assistant" label="AI assistant" prefixes={['/ai']}>
               {AI_MODES.map((m) => (
                 <SideLink key={m.slug} to={`/ai/${m.slug}`} icon={m.icon}>{m.name}</SideLink>
               ))}
-            </div>
-            <div className="sidebar-section">
-              <div className="sidebar-label">Monitoring</div>
+            </SideSection>
+            <SideSection id="monitoring" label="Monitoring" prefixes={['/domains']}>
               <SideLink to="/domains" icon={Globe} end>Domain monitor</SideLink>
               <SideLink to="/domains/failover" icon={ShieldCheck}>Domain failover</SideLink>
               <SideLink to="/domains/failover/indonesia" icon={ShieldAlert}>Indonesia checker</SideLink>
               <SideLink to="/domains/alerts" icon={BellRing}>Domain alerts</SideLink>
-            </div>
-            <div className="sidebar-section">
-              <div className="sidebar-label">Library</div>
+            </SideSection>
+            <SideSection id="library" label="Library" prefixes={['/documents', '/history']}>
               <SideLink to="/documents" icon={FolderOpen}>My documents</SideLink>
               <SideLink to="/history" icon={History}>History</SideLink>
-            </div>
-            <div className="sidebar-section">
-              <div className="sidebar-label">Account</div>
+            </SideSection>
+            <SideSection id="account" label="Account" prefixes={['/billing', '/profile', '/admin']}>
               <SideLink to="/billing" icon={CreditCard}>Plan and billing</SideLink>
               <SideLink to="/profile" icon={UserCircle}>Profile</SideLink>
               {user?.role === 'admin' && <SideLink to="/admin" icon={ShieldCheck}>Admin panel</SideLink>}
-            </div>
+            </SideSection>
           </nav>
           <UserFoot />
         </>
@@ -356,8 +409,7 @@ export function AdminLayout() {
         <>
           <Logo to="/admin" />
           <nav aria-label="Admin">
-            <div className="sidebar-section" style={{ marginTop: 0 }}>
-              <div className="sidebar-label">Administration</div>
+            <SideSection id="admin-nav" label="Administration" prefixes={['/admin']} defaultOpen style={{ marginTop: 0 }}>
               <SideLink to="/admin" icon={BarChart3} end>Overview</SideLink>
               <SideLink to="/admin/users" icon={Users}>Users</SideLink>
               <SideLink to="/admin/payments" icon={Receipt}>Payments</SideLink>
@@ -365,11 +417,10 @@ export function AdminLayout() {
               <SideLink to="/admin/domains" icon={Globe}>Domains</SideLink>
               <SideLink to="/domains/failover" icon={ShieldCheck}>Domain failover</SideLink>
               <SideLink to="/admin/settings" icon={Settings}>Settings</SideLink>
-            </div>
-            <div className="sidebar-section">
-              <div className="sidebar-label">Your account</div>
+            </SideSection>
+            <SideSection id="admin-account" label="Your account" prefixes={['/dashboard']} defaultOpen>
               <SideLink to="/dashboard" icon={ArrowLeft}>Back to my app</SideLink>
-            </div>
+            </SideSection>
           </nav>
           <UserFoot showPlan={false} />
         </>

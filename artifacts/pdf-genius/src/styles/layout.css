@@ -66,6 +66,18 @@
 .sidebar .logo { padding: 4px 10px 12px; }
 .sidebar-section { margin-top: 10px; }
 .sidebar-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); padding: 0 12px 6px; }
+.sidebar-toggle {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  border: 0; background: transparent; cursor: pointer; border-radius: 8px;
+  padding: 6px 10px; margin-bottom: 2px; text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.sidebar-toggle:hover { background: var(--surface-2); color: var(--text); }
+.sidebar-toggle.has-active { color: var(--brand-ink); }
+.sidebar-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.sidebar-chevron { flex: none; transition: transform 0.18s ease; }
+.sidebar-chevron.is-open { transform: rotate(180deg); }
+.sidebar-group { display: grid; gap: 1px; }
 .side-link {
   display: flex; align-items: center; gap: 11px; padding: 7px 12px; border-radius: 10px;
   font-weight: 500; color: var(--text-2); font-size: 0.93rem;
