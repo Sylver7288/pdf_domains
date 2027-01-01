@@ -7,6 +7,7 @@ import { assertFailoverAccess } from '../services/rotations.js';
 import {
   checkGroupIndonesia,
   checkIndonesiaBulk,
+  listUserDomainsForRegionalCheck,
   markDomainsBlockedForUser,
 } from '../services/indonesiaCheck.js';
 
@@ -33,6 +34,10 @@ const MarkBlockedBody = z.object({
 
 const GroupCheckParams = z.object({
   groupId: z.coerce.number().int().positive(),
+});
+
+regionalChecksRouter.get('/indonesia/my-domains', (req, res) => {
+  res.json(listUserDomainsForRegionalCheck(req.user.id));
 });
 
 regionalChecksRouter.post('/indonesia/bulk', regionalCheckLimiter, asyncHandler(async (req, res) => {

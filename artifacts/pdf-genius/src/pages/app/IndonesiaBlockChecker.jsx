@@ -12,7 +12,7 @@ import {
 import { useTitle } from '../../components/layouts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/AppContext.jsx';
-import { post } from '../../lib/api.js';
+import { get, post } from '../../lib/api.js';
 import { Alert, ConfirmDialog, Field, PageHead } from '../../components/ui.jsx';
 import './domain-failover.css';
 import './telegram-reports.css';
@@ -42,6 +42,7 @@ export default function IndonesiaBlockChecker() {
   const [proxy, setProxy] = useState('');
   const [useCheckHost, setUseCheckHost] = useState(true);
   const [running, setRunning] = useState(false);
+  const [loadingSaved, setLoadingSaved] = useState(false);
   const [marking, setMarking] = useState(false);
   const [confirmMark, setConfirmMark] = useState(false);
   const [error, setError] = useState('');
@@ -81,6 +82,25 @@ export default function IndonesiaBlockChecker() {
       </div>
     );
   }
+
+  const loadSavedDomains = async (mode) => {
+    setError('');
+    setLoadingSaved(true);
+    try {
+      const data = await get('/regional-checks/indonesia/my-domains');
+      const list = mode === 'failover' ? (data.failoverDomains || []) : (data.allDomains || []);
+      if (!list.length) {
+        toast.info(mode === 'failover' ? 'No domains found in your failover groups yet.' : 'No saved domains found in your account yet.');
+        return;
+      }
+      setDomainsInput(list.join('\n'));
+      toast.success(`Loaded ${list.length} domain${list.length === 1 ? '' : 's'} into the checker.`);
+    } catch (err) {
+      setError(err?.message || 'Could not load your saved domains.');
+    } finally {
+      setLoadingSaved(false);
+    }
+  };
 
   const runCheck = async (event) => {
     event.preventDefault();
@@ -175,6 +195,40 @@ export default function IndonesiaBlockChecker() {
 
       <section className="card card-pad id-checker-form-card">
         <form className="failover-form" onSubmit={runCheck}>
+          <div className="row row-between" style={{ gap: 8, flexWrap: 'wrap', marginBottom: -8 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loadingSaved || running}
+                onClick={() => loadSavedDomains('failover')}
+                data-testid="button-load-failover-domains"
+              >
+                {loadingSaved ? <LoaderCircle size={14} className="failover-rotate" /> : <Globe2 size={14} />}
+                Load failover domains
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loadingSaved || running}
+                onClick={() => loadSavedDomains('all')}
+                data-testid="button-load-all-domains"
+              >
+                Load all saved domains
+              </button>
+            </div>
+            {domainsInput.trim() && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={running}
+                onClick={() => setDomainsInput('')}
+              >
+                Clear list
+              </button>
+            )}
+          </div>
+
           <Field
             label="Domains or URLs (up to 200)"
             htmlFor="id-domains-input"

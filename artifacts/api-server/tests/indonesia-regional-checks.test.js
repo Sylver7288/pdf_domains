@@ -382,3 +382,33 @@ test('GET /api/r/:slug/candidates is fail-closed, preserves cursor, and PUBLIC_R
   assert.match(PUBLIC_RESOLVER_CSP, /connect-src [^;]*http: https:/);
   assert.match(PUBLIC_RESOLVER_CSP, /img-src [^;]*http: https:/);
 });
+
+test('GET /api/regional-checks/indonesia/my-domains returns only caller domains across failover, entry domains, and domain monitor', async () => {
+  const owner = user({ plan: 'pro' });
+  const other = user({ plan: 'pro' });
+  await createGroup(owner, {
+    ...groupBody('my-doms'),
+    entryDomain: 'go.owner-entry.example',
+    targets: [
+      { url: publicHost('a-owner.example'), label: 'A', priority: 1, enabled: true },
+      { url: publicHost('b-owner.example'), label: 'B', priority: 2, enabled: true },
+    ],
+  });
+  await createGroup(other, {
+    ...groupBody('other-doms'),
+    entryDomain: 'go.other-entry.example',
+    targets: [
+      { url: publicHost('secret-other.example'), label: 'S', priority: 1, enabled: true },
+      { url: publicHost('secret-other-2.example'), label: 'S2', priority: 2, enabled: true },
+    ],
+  });
+  const now = Date.now();
+  db.prepare('INSERT INTO domains (user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(owner.id, 'monitored-owner.example', now, now);
+  db.prepare('INSERT INTO domains (user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(other.id, 'monitored-other.example', now, now);
+
+  const res = await api('GET', '/regional-checks/indonesia/my-domains', { actor: owner });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.failoverDomains.sort(), ['a-owner.example', 'b-owner.example', 'go.owner-entry.example']);
+  assert.deepEqual(res.body.monitorDomains, ['monitored-owner.example']);
+  assert.deepEqual(res.body.allDomains.sort(), ['a-owner.example', 'b-owner.example', 'go.owner-entry.example', 'monitored-owner.example']);
+});

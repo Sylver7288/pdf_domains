@@ -895,6 +895,50 @@ export function markDomainsBlockedForUser(userId, rawDomains, customReason = '')
   };
 }
 
+export function listUserDomainsForRegionalCheck(userId) {
+  const failoverSet = new Set();
+  const monitorSet = new Set();
+
+  const targets = db.prepare(`
+    SELECT t.url
+    FROM rotation_targets t
+    JOIN rotation_groups g ON g.id = t.group_id
+    WHERE g.user_id = ?
+  `).all(userId);
+  for (const row of targets) {
+    try {
+      const host = normalizeBareHost(new URL(row.url).hostname);
+      if (host) failoverSet.add(host);
+    } catch { /* ignore malformed url */ }
+  }
+
+  const entryRows = db.prepare(`
+    SELECT entry_domain
+    FROM rotation_groups
+    WHERE user_id = ? AND entry_domain IS NOT NULL AND entry_domain <> ''
+  `).all(userId);
+  for (const row of entryRows) {
+    const host = normalizeBareHost(row.entry_domain);
+    if (host) failoverSet.add(host);
+  }
+
+  const domainRows = db.prepare(`
+    SELECT name
+    FROM domains
+    WHERE user_id = ?
+  `).all(userId);
+  for (const row of domainRows) {
+    const host = normalizeBareHost(row.name);
+    if (host) monitorSet.add(host);
+  }
+
+  const failoverDomains = [...failoverSet].slice(0, MAX_BULK_DOMAINS);
+  const monitorDomains = [...monitorSet].slice(0, MAX_BULK_DOMAINS);
+  const allDomains = [...new Set([...failoverSet, ...monitorSet])].slice(0, MAX_BULK_DOMAINS);
+
+  return { ok: true, failoverDomains, monitorDomains, allDomains };
+}
+
 export async function checkGroupIndonesia(groupId, userId, { fetchImpl = globalThis.fetch } = {}) {
   const group = db.prepare('SELECT id, name FROM rotation_groups WHERE id = ? AND user_id = ?').get(groupId, userId);
   if (!group) return null;
