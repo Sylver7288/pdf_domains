@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, ExternalLink, Globe2 } from 'lucide-react';
+import { Check, ChevronDown, Copy, ExternalLink, Globe2 } from 'lucide-react';
 import {
   getGetRotationGroupQueryKey, getGetRotationSummaryQueryKey, getListRotationGroupsQueryKey,
   useStartEntryDomainVerification, useVerifyEntryDomain, usePreviewEntryDomain,
@@ -20,6 +20,19 @@ export default function EntryDomainCard({ group }) {
   const busy = start.isPending || verify.isPending || preview.isPending;
   const verified = group.entryDomainStatus === 'verified';
   const challenge = group.entryDomainChallenge;
+  const [open, setOpen] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('failover-entry-open');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch { /* ignore */ }
+    return !verified;
+  });
+  const toggleOpen = () => setOpen((prev) => {
+    const next = !prev;
+    try { window.localStorage.setItem('failover-entry-open', next ? '1' : '0'); } catch { /* ignore */ }
+    return next;
+  });
   const copyText = async (value, label) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -64,10 +77,17 @@ export default function EntryDomainCard({ group }) {
   };
   const entryHref = group.entryDomain ? `https://${group.entryDomain}` : '';
   const serverCmd = group.entryDomain ? `sudo add-entry-domain ${group.entryDomain}` : '';
-  return <section className="card failover-share-card" data-testid="card-entry-domain">
-    <span className="failover-kicker">Entry domain</span>
-    <h3>{verified ? 'Ownership verified' : challenge ? 'Step 2 · Verify DNS TXT' : group.entryDomain ? 'Step 1 · Verify ownership' : 'Not configured'}</h3>
-    <div className="failover-copy-field">
+  return <section className="card failover-check-card" data-testid="card-entry-domain">
+    <button type="button" className="card-head failover-check-toggle" aria-expanded={open} onClick={toggleOpen}>
+      <div style={{ minWidth: 0 }}>
+        <span className="failover-kicker">Entry domain</span>
+        <h3 style={{ marginTop: 3 }}>{verified ? 'Ownership verified' : challenge ? 'Step 2 · Verify DNS TXT' : group.entryDomain ? 'Step 1 · Verify ownership' : 'Not configured'}</h3>
+        {!open && group.entryDomain && <span className="muted small" style={{ display: 'block', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.entryDomain}</span>}
+      </div>
+      <span className="failover-check-toggle-right"><ChevronDown size={16} className={`failover-check-chevron ${open ? 'is-open' : ''}`} aria-hidden="true" /></span>
+    </button>
+    {open && <div style={{ padding: '14px 18px 18px' }}>
+    <div className="failover-copy-field" style={{ marginTop: 0 }}>
       <Globe2 size={15} />
       <span data-testid="text-entry-domain" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{group.entryDomain || 'Not configured'}</span>
       {verified && entryHref && <button type="button" onClick={() => copyText(entryHref, 'Entry domain URL')} aria-label="Copy entry domain URL"><Copy size={14} /></button>}
@@ -109,6 +129,7 @@ export default function EntryDomainCard({ group }) {
         <p>Changing or clearing the domain in Settings removes its verification and claim. Your generated <code>/r/</code> link remains unchanged.</p>
       </details>
     </>}
+    </div>}
     <ConfirmDialog open={confirmRestart} title="Reset domain verification?" confirmLabel="Reset and generate" onConfirm={generate} onCancel={() => setConfirmRestart(false)}>
       This immediately releases the verified claim and stops entry-domain routing until you verify the new TXT record.
     </ConfirmDialog>
