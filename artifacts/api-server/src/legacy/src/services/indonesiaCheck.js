@@ -4,6 +4,7 @@ import http from 'node:http';
 import { isIP } from 'node:net';
 import { randomInt } from 'node:crypto';
 import { db } from '../db.js';
+import { config } from '../config.js';
 import { ApiError, badRequest } from '../lib/errors.js';
 import { refreshGroupActiveTarget } from './telegramPageAutomation.js';
 
@@ -366,9 +367,50 @@ function extractSetCookies(response) {
  * Checks Indonesia's official Komdigi TrustPositif portal without attempting any
  * CAPTCHA or anti-bot bypass. Returns reachable=false immediately on challenge/error.
  */
-export async function queryKomdigiTrustPositif(domains, { fetchImpl = globalThis.fetch, timeoutMs = 7000 } = {}) {
+export async function queryKomdigiTrustPositif(domains, {
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 7000,
+  relayUrl = config.domains.trustpositifRelayUrl,
+  relayToken = config.domains.trustpositifRelayToken,
+} = {}) {
   if (!domains.length || typeof fetchImpl !== 'function') {
     return { reachable: false, source: '', challenged: false, results: {} };
+  }
+
+  // Prefer the dedicated Indonesia relay (e.g. AWS ap-southeast-3 Jakarta) when configured.
+  if (relayUrl && relayToken && /^https?:\/\//i.test(relayUrl)) {
+    try {
+      const relayRes = await fetchImpl(`${relayUrl.replace(/\/+$/, '')}/check`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-relay-token': relayToken,
+        },
+        body: JSON.stringify({ domains }),
+        signal: AbortSignal.timeout(Math.max(timeoutMs, 12000)),
+      });
+      if (relayRes?.ok) {
+        const json = await relayRes.json().catch(() => null);
+        if (json && json.reachable && json.results && typeof json.results === 'object') {
+          const cleanResults = {};
+          for (const [k, v] of Object.entries(json.results)) {
+            const host = normalizeBareHost(k);
+            if (host && (v === 'blocked' || v === 'clean')) cleanResults[host] = v;
+          }
+          return {
+            reachable: true,
+            source: 'Jakarta Relay → Komdigi TrustPositif',
+            challenged: false,
+            results: cleanResults,
+          };
+        }
+        if (json?.challenged) {
+          return { reachable: false, source: 'Jakarta Relay', challenged: true, results: {} };
+        }
+      }
+    } catch {
+      // Fall through to direct portal attempt if relay is temporarily unreachable
+    }
   }
 
   for (const base of TRUSTPOSITIF_PORTALS) {
@@ -383,14 +425,15 @@ export async function queryKomdigiTrustPositif(domains, { fetchImpl = globalThis
       });
       if (!welcomeRes?.ok) continue;
       const html = await welcomeRes.text();
-      if (/cf-challenge|__cf_chl_|captcha|recaptcha|hcaptcha|turnstile/i.test(html)) {
-        return { reachable: false, source: base, challenged: true, results: {} };
-      }
-
       const csrfMatch = html.match(/name=["']csrf_token["']\s+value=["']([^"']+)["']/i)
         || html.match(/value=["']([^"']+)["']\s+name=["']csrf_token["']/i);
       const csrf = csrfMatch?.[1];
-      if (!csrf) continue;
+      if (!csrf) {
+        if (/cf-challenge|__cf_chl_|g-recaptcha|h-captcha|cf-turnstile/i.test(html)) {
+          return { reachable: false, source: base, challenged: true, results: {} };
+        }
+        continue;
+      }
       const cookie = extractSetCookies(welcomeRes);
 
       const results = {};

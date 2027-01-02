@@ -187,6 +187,8 @@ export const config = {
     lookupTimeoutMs: int('RDAP_TIMEOUT_MS', 10000),
     lookupDelayMs: int('RDAP_DELAY_MS', env.NODE_ENV === 'test' ? 0 : 400),
     lookupsPerRun: int('RDAP_LOOKUPS_PER_RUN', 200),
+    trustpositifRelayUrl: (env.TRUSTPOSITIF_RELAY_URL || '').trim().replace(/\/+$/, ''),
+    trustpositifRelayToken: (env.TRUSTPOSITIF_RELAY_TOKEN || '').trim(),
   },
 };
 

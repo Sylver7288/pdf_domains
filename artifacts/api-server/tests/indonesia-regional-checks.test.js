@@ -233,6 +233,27 @@ test('queryKomdigiTrustPositif parses TrustPositif response and skips CAPTCHA ch
   assert.equal(okRes.reachable, true);
   assert.equal(okRes.results['blocked.id'], 'blocked');
   assert.equal(okRes.results['clean.id'], 'clean');
+
+  // Dedicated Indonesia relay takes priority when configured
+  let sawToken = '';
+  const relayRes = await queryKomdigiTrustPositif(['gold8881.icu', 'clean.id'], {
+    relayUrl: 'http://id-relay.example.test:8787',
+    relayToken: 'secret-relay-token',
+    fetchImpl: async (url, opts) => {
+      assert.equal(url, 'http://id-relay.example.test:8787/check');
+      sawToken = opts?.headers?.['x-relay-token'] || '';
+      return jsonRes({
+        reachable: true,
+        challenged: false,
+        results: { 'gold8881.icu': 'blocked', 'clean.id': 'clean' },
+      });
+    },
+  });
+  assert.equal(sawToken, 'secret-relay-token');
+  assert.equal(relayRes.reachable, true);
+  assert.equal(relayRes.source, 'Jakarta Relay → Komdigi TrustPositif');
+  assert.equal(relayRes.results['gold8881.icu'], 'blocked');
+  assert.equal(relayRes.results['clean.id'], 'clean');
 });
 
 test('checkIndonesiaBulk scopes group matches to caller and handles unreachable sources gracefully', async () => {
