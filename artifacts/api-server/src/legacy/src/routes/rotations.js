@@ -310,7 +310,7 @@ manage.delete('/:groupId/targets/:targetId', (req, res) => {
     const target = db.prepare('SELECT id FROM rotation_targets WHERE id = ? AND group_id = ?').get(targetId, id);
     if (!target) throw notFound('That target is not in this failover group.');
     const targetCount = db.prepare('SELECT COUNT(*) AS n FROM rotation_targets WHERE group_id = ?').get(id).n;
-    if (targetCount <= 2) throw badRequest('Keep at least two targets in a failover group. Add another target before removing this one.', 'MINIMUM_TARGETS');
+    if (targetCount <= 1) throw badRequest('Keep at least one target in a failover group. Add another target or delete the group instead.', 'MINIMUM_TARGETS');
     db.prepare('DELETE FROM rotation_targets WHERE id = ? AND group_id = ?').run(targetId, id);
     db.prepare('UPDATE rotation_groups SET updated_at = ?, active_target_id = CASE WHEN active_target_id = ? THEN NULL ELSE active_target_id END WHERE id = ?')
       .run(Date.now(), targetId, id);
