@@ -143,6 +143,23 @@ test('DNS packet builder and Indonesian filter inspector detect sinkholes and ma
 
   const wrongTx = inspectIndonesianDnsPacket(cleanPkt, 0x9999);
   assert.equal(wrongTx.answered, false);
+
+  // REFUSED (RCODE=5, RA=0) from TrustPositif outside Indonesia must NOT count as answered/clean
+  const refusedPkt = Buffer.from(cleanPkt);
+  refusedPkt.writeUInt16BE(0x8105, 2); // QR=1, RD=1, RA=0, RCODE=5 (REFUSED)
+  refusedPkt.writeUInt16BE(0, 6);      // ANCOUNT=0
+  const refusedParsed = inspectIndonesianDnsPacket(refusedPkt, 0x1234);
+  assert.equal(refusedParsed.answered, false);
+  assert.equal(refusedParsed.refused, true);
+  assert.equal(refusedParsed.blocked, false);
+
+  // Recursive NXDOMAIN (RCODE=3, RA=1) is marked nxdomain=true so bulk check can compare against global DNS
+  const nxdPkt = Buffer.from(cleanPkt);
+  nxdPkt.writeUInt16BE(0x8183, 2); // QR=1, RD=1, RA=1, RCODE=3 (NXDOMAIN)
+  nxdPkt.writeUInt16BE(0, 6);      // ANCOUNT=0
+  const nxdParsed = inspectIndonesianDnsPacket(nxdPkt, 0x1234);
+  assert.equal(nxdParsed.answered, true);
+  assert.equal(nxdParsed.nxdomain, true);
 });
 
 test('detectParkedDns identifies expired registrar CNAMEs and sinkhole IPs', () => {
@@ -411,4 +428,27 @@ test('GET /api/regional-checks/indonesia/my-domains returns only caller domains 
   assert.deepEqual(res.body.failoverDomains.sort(), ['a-owner.example', 'b-owner.example', 'go.owner-entry.example']);
   assert.deepEqual(res.body.monitorDomains, ['monitored-owner.example']);
   assert.deepEqual(res.body.allDomains.sort(), ['a-owner.example', 'b-owner.example', 'go.owner-entry.example', 'monitored-owner.example']);
+});
+
+test('checkIndonesiaBulk returns inconclusive (not false Clean) when only check-host.net ID datacenter node responds', async () => {
+  const owner = user({ plan: 'pro' });
+  const report = await checkIndonesiaBulk({
+    userId: owner.id,
+    domains: 'gold8881.icu',
+    useCheckHost: true,
+    dnsResolvers: [],
+    fetchImpl: async (url) => {
+      if (url.includes('trustpositif')) throw new Error('geo blocked');
+      if (url.includes('/check-http')) {
+        return jsonRes({ request_id: 'req-dc', nodes: { 'id1.node.check-host.net': ['id'] } });
+      }
+      if (url.includes('/check-result/')) {
+        return jsonRes({ 'id1.node.check-host.net': [[1, 0.2, 'OK', '200']] });
+      }
+      return jsonRes({ Status: 0, Answer: [{ type: 1, data: '45.194.53.26' }] });
+    },
+  });
+  assert.equal(report.regionalOk, false);
+  assert.equal(report.results[0].status, 'inconclusive');
+  assert.match(report.results[0].reason, /datacenter node/i);
 });

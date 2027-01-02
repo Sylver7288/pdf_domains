@@ -226,26 +226,38 @@ function skipDnsName(buf, startOffset) {
 
 export function inspectIndonesianDnsPacket(pkt, expectedTxId = null) {
   const buf = Buffer.isBuffer(pkt) ? pkt : Buffer.from(pkt || []);
-  if (buf.length < 12) return { answered: false, blocked: false, marker: '' };
+  if (buf.length < 12) return { answered: false, blocked: false, refused: false, nxdomain: false, marker: '' };
 
   const id = buf.readUInt16BE(0);
   const flags = buf.readUInt16BE(2);
   const qdCount = buf.readUInt16BE(4);
   const anCount = buf.readUInt16BE(6);
+  const rcode = flags & 0x000f;
+  const ra = (flags & 0x0080) !== 0;
 
   if (expectedTxId !== null && id !== (expectedTxId & 0xffff)) {
-    return { answered: false, blocked: false, marker: '' };
+    return { answered: false, blocked: false, refused: false, nxdomain: false, marker: '' };
   }
   if ((flags & 0x8000) === 0) {
-    return { answered: false, blocked: false, marker: '' };
+    return { answered: false, blocked: false, refused: false, nxdomain: false, marker: '' };
+  }
+
+  // REFUSED (RCODE=5), SERVFAIL (RCODE=2), or recursion unavailable with no answers
+  // means the resolver refused our server's IP (common outside Indonesia), NOT a clean verdict.
+  if (rcode === 5 || rcode === 2 || (!ra && anCount === 0)) {
+    return { answered: false, blocked: false, refused: true, nxdomain: false, marker: '' };
   }
 
   // Inspect printable text in payload (catches CNAME targets, SOA records, RFC-8914 EDE info)
   const printable = buf.subarray(12).toString('latin1').toLowerCase().replace(/[^a-z0-9._+-]+/g, '.');
   for (const [needle, desc] of ID_DNS_MARKERS) {
     if (printable.includes(needle)) {
-      return { answered: true, blocked: true, marker: desc };
+      return { answered: true, blocked: true, refused: false, nxdomain: false, marker: desc };
     }
+  }
+
+  if (rcode === 3) {
+    return { answered: true, blocked: false, refused: false, nxdomain: true, marker: '' };
   }
 
   let offset = 12;
@@ -263,13 +275,13 @@ export function inspectIndonesianDnsPacket(pkt, expectedTxId = null) {
     if (type === 1 && rdLen === 4) {
       const ip = `${buf[offset]}.${buf[offset + 1]}.${buf[offset + 2]}.${buf[offset + 3]}`;
       if (ID_SINKHOLE_IPS[ip]) {
-        return { answered: true, blocked: true, marker: ID_SINKHOLE_IPS[ip] };
+        return { answered: true, blocked: true, refused: false, nxdomain: false, marker: ID_SINKHOLE_IPS[ip] };
       }
     }
     offset += rdLen;
   }
 
-  return { answered: true, blocked: false, marker: '' };
+  return { answered: true, blocked: false, refused: false, nxdomain: false, marker: '' };
 }
 
 function querySingleUdpDns(domain, resolverIp, timeoutMs = 1800) {
@@ -296,7 +308,7 @@ function querySingleUdpDns(domain, resolverIp, timeoutMs = 1800) {
       socket.on('error', () => finish({ answered: false, blocked: false, marker: '' }));
       socket.on('message', (msg) => {
         const parsed = inspectIndonesianDnsPacket(msg, txId);
-        if (parsed.answered) finish(parsed);
+        if (parsed.answered || parsed.refused) finish(parsed);
       });
       socket.send(pkt, 53, resolverIp, (err) => {
         if (err) finish({ answered: false, blocked: false, marker: '' });
@@ -310,6 +322,7 @@ function querySingleUdpDns(domain, resolverIp, timeoutMs = 1800) {
 export async function queryIndonesianDnsFilters(domains, { resolvers = ID_DNS_RESOLVERS, timeoutMs = 1800 } = {}) {
   const results = {};
   let answered = 0;
+  let refused = 0;
 
   for (const resolver of resolvers) {
     for (let i = 0; i < domains.length; i += 20) {
@@ -319,18 +332,26 @@ export async function queryIndonesianDnsFilters(domains, { resolvers = ID_DNS_RE
         batch.map(async (dom) => ({ dom, res: await querySingleUdpDns(dom, resolver.ip, timeoutMs) })),
       );
       for (const { dom, res } of responses) {
+        if (res.refused) {
+          refused++;
+          continue;
+        }
         if (!res.answered) continue;
         answered++;
         if (res.blocked) {
-          results[dom] = { blocked: true, reason: `${res.marker} (${resolver.name})` };
+          results[dom] = { blocked: true, nxdomain: false, reason: `${res.marker} (${resolver.name})` };
+        } else if (res.nxdomain) {
+          if (!results[dom]?.blocked) {
+            results[dom] = { blocked: false, nxdomain: true, resolver: resolver.name, reason: '' };
+          }
         } else if (!results[dom]) {
-          results[dom] = { blocked: false, reason: '' };
+          results[dom] = { blocked: false, nxdomain: false, reason: '' };
         }
       }
     }
   }
 
-  return { reachable: answered > 0, answered, results };
+  return { reachable: answered > 0, answered, refused, results };
 }
 
 function extractSetCookies(response) {
@@ -748,15 +769,15 @@ export async function checkIndonesiaBulk({
 
   const sources = [
     { id: 'trustpositif', label: 'Komdigi TrustPositif DB', reachable: komdigiRes.reachable, note: komdigiRes.challenged ? 'Challenged by CAPTCHA/WAF (skipped)' : komdigiRes.reachable ? komdigiRes.source : 'Unreachable from this server location' },
-    { id: 'id_dns', label: 'Indonesian Filtering DNS', reachable: idDnsRes.reachable, note: idDnsRes.reachable ? `${idDnsRes.answered} DNS response(s)` : 'Unreachable (UDP 53 blocked or outside ID)' },
+    { id: 'id_dns', label: 'Indonesian Filtering DNS', reachable: idDnsRes.reachable, note: idDnsRes.reachable ? `${idDnsRes.answered} recursive DNS response(s)` : idDnsRes.refused > 0 ? 'Refused recursion (server is outside Indonesia)' : 'Unreachable (UDP 53 blocked or outside ID)' },
     ...(proxyCheck.parsed ? [{ id: 'id_proxy', label: 'Indonesian HTTP Proxy', reachable: proxyRes.reachable, note: proxyRes.reachable ? 'Connected' : 'Unreachable' }] : []),
-    ...(useCheckHost ? [{ id: 'check_host', label: 'check-host.net ID Nodes', reachable: checkHostReached, note: checkHostNote || (checkHostReached ? 'Live Indonesian node responses received' : 'No Indonesian node responses') }] : []),
+    ...(useCheckHost ? [{ id: 'check_host', label: 'check-host.net ID Nodes', reachable: checkHostReached, note: checkHostNote || (checkHostReached ? 'Datacenter node responses only (may bypass ISP blocks)' : 'No Indonesian node responses') }] : []),
     { id: 'account_records', label: 'Your Account Alert Records', reachable: true, note: 'Scoped to your failover groups and Telegram reports' },
   ];
 
   const rows = [];
   const summary = { total: domains.length, clean: 0, blocked: 0, down: 0, inconclusive: 0 };
-  const regionalOk = komdigiRes.reachable || idDnsRes.reachable || proxyRes.reachable || checkHostReached;
+  const regionalOk = komdigiRes.reachable || idDnsRes.reachable || proxyRes.reachable;
 
   for (const domain of domains) {
     const groups = groupsByHost.has(domain) ? [...groupsByHost.get(domain)] : [];
@@ -778,6 +799,9 @@ export async function checkIndonesiaBulk({
     if (dnsVerdict?.blocked) {
       status = 'blocked';
       reasons.push(dnsVerdict.reason);
+    } else if (dnsVerdict?.nxdomain && gDns.status === 'ok') {
+      status = 'blocked';
+      reasons.push(`Blocked via NXDOMAIN on ${dnsVerdict.resolver || 'Indonesian filtering DNS'} (resolves globally)`);
     }
     if (pVerdict?.status === 'blocked') {
       status = 'blocked';
@@ -804,18 +828,20 @@ export async function checkIndonesiaBulk({
       if (kVerdict === 'clean') {
         status = 'clean';
         reasons.push('Not listed in Komdigi TrustPositif ("Tidak Ada")');
-      } else if (chVerdict?.available === true) {
-        status = 'clean';
-        reasons.push(`Reachable from ${chVerdict.idNodesUp}/${chVerdict.idNodesResponded} Indonesian check-host.net node(s)`);
       } else if (pVerdict?.status === 'clean') {
         status = 'clean';
         reasons.push(pVerdict.reason);
-      } else if (idDnsRes.reachable && dnsVerdict && !dnsVerdict.blocked) {
+      } else if (idDnsRes.reachable && dnsVerdict && !dnsVerdict.blocked && !dnsVerdict.nxdomain) {
         status = 'clean';
-        reasons.push('Clean on Indonesian filtering DNS');
+        reasons.push('Clean on Indonesian recursive filtering DNS');
+      } else if (chVerdict?.available === true) {
+        // Datacenter check-host.net nodes often use unfiltered DNS (1.1.1.1/8.8.8.8)
+        // and cannot confirm a domain is unblocked on consumer Indonesian ISPs.
+        status = 'inconclusive';
+        reasons.push(`${chVerdict.idNodesUp}/${chVerdict.idNodesResponded} ID datacenter node(s) reachable, but Komdigi TrustPositif DB & ID filtering DNS did not answer. Datacenter nodes often bypass ISP blocking — use an Indonesian HTTP proxy or Telegram Komdigi alerts for real ISP verification.`);
       } else {
         status = 'inconclusive';
-        reasons.push('No regional source confirmed access from Indonesia yet. Enable check-host.net ID nodes or supply an Indonesian HTTP proxy.');
+        reasons.push('No Indonesian ISP source answered from this server location. Supply an Indonesian HTTP proxy or connect your Telegram Komdigi alert bot.');
       }
     }
 
